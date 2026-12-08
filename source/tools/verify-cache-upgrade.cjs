@@ -23,7 +23,7 @@ if(!base||!live||!next)throw Error('BASE, LIVE and NEXT must point to the stagin
     A.equal(scope,base);
     await p.locator('[data-demo="uka"]').click();
     await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('原版模型与动作已就绪'));
-    await p.getByRole('button',{name:'微笑',exact:true}).click();
+    await p.locator('#clip').selectOption({label:'微笑'});
     await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
     await context.setOffline(true);
     await p.reload();

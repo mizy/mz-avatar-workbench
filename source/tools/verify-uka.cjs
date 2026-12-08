@@ -14,13 +14,13 @@ for(const [w,h,gl] of [[1440,900,false],[390,844,true]]){
  await p.locator('#credits summary').click();
  A.match(await p.locator('#credits').innerText(),/CC BY 4\.0/);
  await p.locator('#credits summary').click();
- A.equal(await p.locator('#clip option').count(),9);
- await p.getByRole('button',{name:'微笑',exact:true}).click();await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
+ A.equal(await p.locator('#clip option').count(),12);
+ await p.locator('#clip').selectOption({label:'微笑'});await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
  const a=await frame(0),c=await frame(.8);A.notDeepEqual(a,c);
  await p.locator('#clip').selectOption({label:'思考'});await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
  const d=await frame(1.2);A.notDeepEqual(a,d);
  if(process.env.SHOT_DIR)fs.writeFileSync(path.join(process.env.SHOT_DIR,'uka-'+w+'.png'),await p.screenshot());
- await p.locator('[data-demo="ember"]').click();await text('#status','无需上传');await p.getByRole('button',{name:'左右律动',exact:true}).click();await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
+ await p.locator('[data-demo="ember"]').click();await text('#status','无需上传');await p.locator('#clip').selectOption({label:'左右律动'});await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
  await p.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:process.env.BASE?100000:35000});
  await ctx.setOffline(true);await p.reload();await text('#status','内置示例');await p.locator('[data-demo="uka"]').click();await text('#status','原版模型与动作已就绪');
  A.deepEqual(errors,[]);A.deepEqual(other,[]);console.log(w+'px: original PMX, 9 VMDs, altered pixels, offline passed');await ctx.close();

@@ -3,7 +3,7 @@
 [打开公开版](https://mizy.github.io/mz-avatar-workbench/) · 浏览器内运行，不用注册。
 
 - 默认打开已公开的主页导览员。乌卡（Uka）来自 [MMDAgent-EX 原作者仓库](https://github.com/mmdagent-ex/uka/tree/659f0d1a740fec68bb2817dc9c694a35e7a15f12)，内置 PMX、贴图、9 个原版 VMD。模型和动作原样使用，贴图最大边缩至 1024 px。
-- 两只原创机器人另有 3 段原创 VMD 舞蹈、10 段动作和 4 个姿势；通用人偶保留 7 段 GLB 动作。保留快选、空格播放、拖时间轴和查看骨架。原版 Uka VMD 是表情／对话动作，不标作舞蹈。本项目不含配乐，不模拟衣物、头发及刚体物理。
+- 两只原创机器人另有 3 段原创 VMD 舞蹈、10 段动作和 4 个姿势；通用人偶保留 7 段 GLB 动作。保留快选、空格播放、拖时间轴和查看骨架。原版 Uka VMD 是表情／对话动作，不标作舞蹈。三支真人动捕舞蹈「萨尔萨／查尔斯顿／街舞 Toprock」可跨角色播放；八骨的主页导览员只还原上半身。录制数据来自 CMU Graphics Lab（61_01、93_08、85_11），换成各角色自己的骨骼，舞蹈按原段落播放，默认不循环。本项目不含配乐，不模拟衣物、头发及刚体物理。
 - 线上与 Mac 预览使用同一个 `docs/` 发布目录；没有本机角色目录、文件选择、上传入口或外部下载引导。界面只展示可直接播放的素材，完整来源和许可链接保留在仓库的许可声明中。可安装为 PWA，首次联网并完成缓存后可断网试播。
 - 使用 mz-3d-viewer WebGPU，不支持时回退 WebGL 2。相机根据实际姿势更新深度裁切，不改变缩放和取景。
 
@@ -26,7 +26,8 @@ python3 source/tools/merge-cc0-clips.py /path/to/KinemIQ_Free_Animations_CC0_GLB
 git clone https://github.com/mmdagent-ex/uka.git /tmp/uka-source
 git -C /tmp/uka-source checkout 659f0d1a740fec68bb2817dc9c694a35e7a15f12
 python3 source/tools/bundle-uka.py /tmp/uka-source /tmp/avatar-assets/uka.zip
-python3 source/tools/build.py --viewer /path/to/dist-lib \
+# 从文末固定的 CMU 镜像取这三份 ZIP，解压为 61_01.bvh、93_08.bvh、85_11.bvh
+python3 source/tools/build.py --dance-sources /tmp/cmu-dances --viewer /path/to/dist-lib \
   --three /path/to/three --viewer-license /path/to/mz-3d-viewer/LICENSE \
   --mmd-vendor docs/app/vendor/mmd --demo /tmp/avatar-assets/lagoon.glb \
   --cc0-demo /tmp/avatar-assets/cc0-mannequin.glb --mmd-demos /tmp/avatar-assets \
@@ -44,3 +45,5 @@ python3 source/tools/serve-preview.py --site docs
 ```
 
 地址：`http://127.0.0.1:8772/`，只监听回环地址。与 GitHub Pages 没有不同的角色库。
+
+舞蹈镜像（固定提交）：[61_01 萨尔萨](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-060-075/61/Data/61_01.zip)、[93_08 查尔斯顿](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-086-094/93/Data/93_08.zip)、[85_11 街舞 Toprock](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-081-085/85/Data/85_11.zip)。供复建使用；工作台使用者无需下载文件。

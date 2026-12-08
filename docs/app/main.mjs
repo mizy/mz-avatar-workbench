@@ -3,6 +3,7 @@ import { openStage, disposeRoot } from './stage.mjs';
 import { parseGLB, prepareGltfMotion } from './glb.mjs';
 import {catalog,motions as demoMotions,dances,poses,ukaMotions,readBuiltIn} from './library.mjs';
 import {studioActions} from './studio-motions.mjs';
+import {dancesFor} from './dance-retarget.mjs';
 
 const $=id=>document.getElementById(id);
 let stage, stagePromise, active, ticker=0, revision=0, motionRevision=0, abort, helper;
@@ -82,11 +83,12 @@ function selectItem(index,autoplay=true){
 }
 function buildQuickActions(items){
   const box=$('quick-actions');
-  const picks=items.map((c,index)=>({c,index})).filter(({c})=>c.dance);
+  const captured=items.some(c=>c.capture);
+  const picks=items.map((c,index)=>({c,index})).filter(({c})=>captured?c.capture:c.dance);
   if(!picks.length)for(const [index,c] of items.slice(0,3).entries())if(!c.pose)picks.push({c,index});
   box.hidden=picks.length===0;box.replaceChildren();
   if(!picks.length)return;
-  const label=document.createElement('span');label.textContent=picks.some(x=>x.c.dance)?'舞蹈试播':'快速试播';
+  const label=document.createElement('span');label.textContent=picks.some(x=>x.c.dance)?'舞蹈':'快速试播';
   box.append(label);
   for(const {c,index} of picks){
     const b=document.createElement('button');b.type='button';b.dataset.quick=String(index);b.textContent=c.label;
@@ -105,6 +107,7 @@ async function selectClip(index,{autoplay=false}={}) {
     motion=controller;
     if(!Number.isFinite(motion.duration)||motion.duration<=0)throw Error('动作没有有效的时间轴。');
     $('seek').max=String(motion.duration);$('seek').disabled=$('play').disabled=$('reset').disabled=false;
+    if(c.capture)$('loop').checked=false;
     sample(0);note(c.hint || '拖动进度条可逐帧检查。');
     for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed',String(c.pose===b.dataset.pose));
     for(const b of document.querySelectorAll('[data-quick]'))b.setAttribute('aria-pressed',String(Number(b.dataset.quick)===index));
@@ -142,7 +145,7 @@ async function openGLB(file,demo,request){
     if(id!==revision){disposeRoot(m.root);return;}
     mountModel(m,demo?.label??file.name);
     if(demo?.studio)setClipOptions(studioActions(m.root));
-    if(demo?.key==='cc0'){for(const c of clips)if(c.label==='舞步')c.dance=true;buildQuickActions(clips);}
+    setClipOptions([...clips,...dancesFor(demo?.key,m,abort.signal)]);
     showBuiltIn(demo?.key);
     if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
     done(id,'内置示例，支持动作试播。');
@@ -205,7 +208,7 @@ async function openMmd(id,file,files,builtin){
     }):[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
       ...dances.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'原创 VMD 舞蹈 · CC0',dance:true})),
       ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))];
-    setClipOptions(drivers);
+    setClipOptions([...drivers,...dancesFor(builtin,m,abort.signal)]);
     if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
     else note('这份内置角色没有可播放动作。');
     done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:
