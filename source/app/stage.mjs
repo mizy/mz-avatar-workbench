@@ -1,0 +1,107 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const backdrop = 0x20323a;
+
+export async function openStage(canvas) {
+  if (navigator.gpu) {
+    try {
+      const {createModelViewer} = await import('../viewer/index.js');
+      const viewer = await createModelViewer(canvas,{edges:false,background:backdrop});
+      const {stage}=viewer;
+      stage.setGridVisible(false);
+      stage.setProjection('orthographic');
+      const lights=stage.lighting?.lights ?? [];
+      const levels=lights.map(l=>l.intensity);
+      stage.setEnvironment(false);
+      return {
+        badge:'WebGPU',
+        load(model,name){
+          lights.forEach((l,i)=>l.intensity=levels[i]*(model.format==='mmd'?.27:.65));
+          const handle=stage.addModel(model,name);
+          stage.setActiveMaterial('original');
+          return handle;
+        },
+        remove(handle){ stage.removeModel(handle.id); },
+        view(direction){ stage.setViewDirection(direction,false); stage.invalidate(); },
+        layer(obj){ stage.scene.add(obj); stage.invalidate(); },
+        invalidate(){stage.invalidate();}
+      };
+    } catch {
+      // A canvas bound to WebGPU cannot be repurposed for WebGL. Use a fresh node.
+      const next=canvas.cloneNode(false);
+      canvas.replaceWith(next); canvas=next;
+    }
+  }
+  return openWebGL(canvas);
+}
+function openWebGL(canvas) {
+  const gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
+  if(!gl) throw new Error('浏览器未提供 WebGPU 或 WebGL 2。请开启硬件加速，或用支持 3D 的浏览器。');
+  const renderer=new THREE.WebGLRenderer({canvas,context:gl,antialias:true});
+  renderer.outputColorSpace=THREE.SRGBColorSpace;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.14;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1,2));
+  const scene=new THREE.Scene(); scene.background=new THREE.Color(backdrop);
+  const camera=new THREE.OrthographicCamera(-1,1,1,-1,.01,100);
+  const controls=new OrbitControls(camera,canvas);
+  controls.enableDamping=false;
+  const ambient=new THREE.HemisphereLight(0xd9fbf2,0x405260,1.37);
+  const key=new THREE.DirectionalLight(0xffe0c3,2.05); key.position.set(-3,5,6);
+  const rim=new THREE.DirectionalLight(0x9ecbfd,1.1); rim.position.set(4,3,-6);
+  scene.add(ambient,key,rim);
+  let h=1, dist=6, anim=0;
+  const invalidate=()=>{
+    if (!anim) anim=requestAnimationFrame(()=>{
+      anim=0; renderer.render(scene,camera);
+    });
+  };
+  controls.addEventListener('change',invalidate);
+  const resize=()=>{
+    const w=Math.max(1,canvas.clientWidth),hp=Math.max(1,canvas.clientHeight);
+    renderer.setSize(w,hp,false);
+    const a=w/hp, ext=h*Math.max(1,.72/a);
+    camera.left=-ext*a;camera.right=ext*a;camera.top=ext;camera.bottom=-ext;
+    camera.updateProjectionMatrix();invalidate();
+  };
+  new ResizeObserver(resize).observe(canvas);
+  function view(direction) {
+    camera.position.copy(new THREE.Vector3(...direction).normalize().multiplyScalar(dist).add(controls.target));
+    // View buttons should reframe but never inherit a wildly zoomed prior camera.
+    camera.zoom=1;camera.updateProjectionMatrix();controls.update();invalidate();
+  }
+  return {
+    badge:'WebGL 2',
+    load(model) {
+      const root=model.root;scene.add(root);root.updateMatrixWorld(true);
+      const bb=new THREE.Box3().setFromObject(root,true);
+      if (bb.isEmpty()) {root.removeFromParent();throw Error('模型没有可显示的网格。');}
+      const size=bb.getSize(new THREE.Vector3()); const extent=Math.max(...size.toArray(),.001);
+      h=Math.max(size.y*.63,size.x*.62,size.z*.62);
+      bb.getCenter(controls.target);
+      camera.near=Math.max(.0001,extent*.002);camera.far=extent*20;dist=extent*3;
+      ambient.intensity=model.format==='mmd'?.44:1.37;
+      key.intensity=model.format==='mmd'?.54:2.05;
+      rim.intensity=model.format==='mmd'?.14:1.1;
+      resize();view([0,0,1]);
+      return {root};
+    },
+    remove(handle){disposeRoot(handle.root);invalidate();},
+    view,
+    layer(obj){scene.add(obj);invalidate();},
+    invalidate
+  };
+}
+export function disposeRoot(root) {
+  root.removeFromParent();
+  const seen=new Set();
+  function free(o){ if(o&&!seen.has(o)){seen.add(o);o.dispose?.();} }
+  root.traverse(node=>{
+    free(node.geometry);free(node.skeleton);
+    const materials=Array.isArray(node.material)?node.material:[node.material];
+    for(const m of materials) if(m){
+      for(const v of Object.values(m)) if(v?.isTexture)free(v);
+      free(m);
+    }
+  });
+}

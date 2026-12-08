@@ -1,0 +1,27 @@
+const ROOT=new URL(self.registration.scope);
+const PREFIX='avatar-workbench:'+ROOT.pathname+':';
+const CACHE=PREFIX+'b9782bd558eb7b303ef8';
+const PATHS=["./app/glb.mjs","./app/main.mjs","./app/mmd.mjs","./app/stage.mjs","./app/style.css","./app/vendor/mmd/loader.mjs","./app/zip-worker.mjs","./app/zip.mjs","./assets/icon-192.png","./assets/icon-512.png","./assets/lagoon.glb","./index.html","./manifest.webmanifest","./viewer/assets/edges.worker-BdiP0NWH.js","./viewer/assets/explode.worker-DL5n4MuP.js","./viewer/assets/section.worker-DnJ-S_9f.js","./viewer/assets/stl.worker-DkDfuJeV.js","./viewer/assets/vtp.worker-B8e7XX0W.js","./viewer/data.js","./viewer/index.js","./viewer/pressure-D2xyNUVf.js","./viewer/three/build/three.core.js","./viewer/three/build/three.module.js","./viewer/three/build/three.tsl.js","./viewer/three/build/three.webgpu.js","./viewer/three/examples/jsm/controls/ArcballControls.js","./viewer/three/examples/jsm/controls/OrbitControls.js","./viewer/three/examples/jsm/controls/TrackballControls.js","./viewer/three/examples/jsm/libs/draco/gltf/draco_decoder.js","./viewer/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm","./viewer/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js","./viewer/three/examples/jsm/libs/fflate.module.js","./viewer/three/examples/jsm/libs/ktx-parse.module.js","./viewer/three/examples/jsm/libs/meshopt_decoder.module.js","./viewer/three/examples/jsm/libs/zstddec.module.js","./viewer/three/examples/jsm/lines/LineSegmentsGeometry.js","./viewer/three/examples/jsm/lines/webgpu/LineSegments2.js","./viewer/three/examples/jsm/loaders/3MFLoader.js","./viewer/three/examples/jsm/loaders/DRACOLoader.js","./viewer/three/examples/jsm/loaders/GLTFLoader.js","./viewer/three/examples/jsm/loaders/KTX2Loader.js","./viewer/three/examples/jsm/loaders/MTLLoader.js","./viewer/three/examples/jsm/loaders/OBJLoader.js","./viewer/three/examples/jsm/loaders/TGALoader.js","./viewer/three/examples/jsm/math/ColorSpaces.js","./viewer/three/examples/jsm/utils/BufferGeometryUtils.js","./viewer/three/examples/jsm/utils/SkeletonUtils.js","./viewer/three/examples/jsm/utils/WorkerPool.js"];
+const KNOWN=new Set(PATHS.map(p=>new URL(p,ROOT).href));
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE);
+  // Required shell and same-origin dependencies only; never user-selected blobs.
+  try{await cache.addAll(PATHS);await self.skipWaiting();}
+  catch(err){await caches.delete(CACHE);throw err;}
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  for(const key of await caches.keys())if(key.startsWith(PREFIX)&&key!==CACHE)await caches.delete(key);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',event=>{
+  const req=event.request,url=new URL(req.url);
+  if(req.method!=='GET'||url.origin!==ROOT.origin)return;
+  if(req.mode==='navigate' && [ROOT.pathname,new URL('index.html',ROOT).pathname].includes(url.pathname)){
+    event.respondWith((async()=>{
+      const cached=await (await caches.open(CACHE)).match(new URL('index.html',ROOT).href);
+      return cached || fetch(req);
+    })());
+  }else if(KNOWN.has(url.href)){
+    event.respondWith((async()=>(await caches.open(CACHE)).match(req).then(r=>r||fetch(req)))());
+  }
+});

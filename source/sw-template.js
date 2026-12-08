@@ -1,0 +1,27 @@
+const ROOT=new URL(self.registration.scope);
+const PREFIX='avatar-workbench:'+ROOT.pathname+':';
+const CACHE=PREFIX+'__STAMP__';
+const PATHS=__ASSETS__;
+const KNOWN=new Set(PATHS.map(p=>new URL(p,ROOT).href));
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE);
+  // Required shell and same-origin dependencies only; never user-selected blobs.
+  try{await cache.addAll(PATHS);await self.skipWaiting();}
+  catch(err){await caches.delete(CACHE);throw err;}
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  for(const key of await caches.keys())if(key.startsWith(PREFIX)&&key!==CACHE)await caches.delete(key);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',event=>{
+  const req=event.request,url=new URL(req.url);
+  if(req.method!=='GET'||url.origin!==ROOT.origin)return;
+  if(req.mode==='navigate' && [ROOT.pathname,new URL('index.html',ROOT).pathname].includes(url.pathname)){
+    event.respondWith((async()=>{
+      const cached=await (await caches.open(CACHE)).match(new URL('index.html',ROOT).href);
+      return cached || fetch(req);
+    })());
+  }else if(KNOWN.has(url.href)){
+    event.respondWith((async()=>(await caches.open(CACHE)).match(req).then(r=>r||fetch(req)))());
+  }
+});

@@ -1,0 +1,47 @@
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {chromium}=require('playwright');
+const base=process.env.BASE||'http://127.0.0.1:8796/';
+const fixtures=process.env.FIXTURES;
+if(!fixtures)throw Error('Point FIXTURES to a directory containing pmx/, pmd/, fixture.zip and invalid-path.zip');
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME,args:['--enable-unsafe-webgpu']});
+ try {
+ const ctx=await b.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'}), p=await ctx.newPage();
+ const errors=[], failed=[], offsite=[];
+ p.on('pageerror', e=>errors.push(String(e)));p.on('console', x=>{if(x.type()==='error')console.log('console',x.text().slice(0,300));});
+ p.on('request',r=>{if(r.url().startsWith('http')&&!r.url().startsWith(new URL(base).origin+'/'))offsite.push(r.url());});
+ p.on('response',r=>{if(r.status()>=400)failed.push([r.url(),r.status()]);});
+ const status=()=>p.locator('#status').innerText();
+ const wait=async(q,s)=>{try{await p.waitForFunction(([q,s])=>document.querySelector(q)?.textContent.includes(s),[q,s],{timeout:20000});}catch(e){throw Error(q+' '+s+' vs '+await status()+' errors '+errors+'\n'+e);}};
+ await p.goto(base);await wait('#summary','已绑骨');
+ console.log('runtime',await p.locator('#summary').innerText());
+ assert.equal(await p.locator('#clip option').count(),10);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});
+ await p.locator('#clip').selectOption({label:'挥手问好'});await p.waitForFunction(()=>Number(document.querySelector('#seek').value)>.1);await p.locator('#play').click();
+ await p.locator('#show-skeleton').check();await p.getByRole('button',{name:'侧面',exact:true}).click();await p.locator('#reset').click();
+ await p.locator('#seek').press('End');assert(Number(await p.locator('#seek').inputValue())>0);
+ await p.locator('#glb').setInputFiles(path.resolve(__dirname,'../../docs/assets/lagoon.glb'));await wait('#status','本机 GLB 已打开');
+ await p.locator('#mmd summary').click();
+ await p.locator('#folder').setInputFiles(fixtures+'/pmx');await wait('#status','模型和贴图均在本机读取');
+ await p.locator('#vmd').setInputFiles(fixtures+'/pmx/motion.vmd');await wait('#motion-note','匹配');
+ await p.waitForFunction(()=>Number(document.querySelector('#seek').max)>1.9);
+ await p.waitForFunction(()=>Number(document.querySelector('#seek').value)>.1);await p.locator('#play').click();
+ await p.locator('#vmd').setInputFiles(fixtures+'/pmx/no-match.vmd');
+ await wait('#motion-note','没有匹配');
+ await p.locator('#folder').setInputFiles(fixtures+'/pmd');await wait('#status','模型和贴图均在本机读取');
+ await p.locator('#package').setInputFiles(fixtures+'/fixture.zip');await wait('#status','模型和贴图均在本机读取');
+ await p.locator('#package').setInputFiles(fixtures+'/invalid-path.zip');await wait('#status','路径');
+ await p.waitForFunction(()=>!!navigator.serviceWorker.controller);
+ const ins=await (await ctx.newCDPSession(p)).send('Page.getInstallabilityErrors');
+ assert.deepEqual(ins.installabilityErrors.filter(e=>e.errorId!=='in-incognito'),[]);
+ await ctx.setOffline(true);await p.reload();await wait('#summary','已绑骨');assert(await p.evaluate(async()=>{try{await fetch('./uncached-offline-probe');return false;}catch{return true;}}));
+ await p.locator('#mmd summary').click();await p.locator('#package').setInputFiles(fixtures+'/fixture.zip');await wait('#status','模型和贴图均在本机读取');
+ await p.locator('#vmd').setInputFiles(fixtures+'/pmx/motion.vmd');await p.waitForFunction(()=>Number(document.querySelector('#seek').max)>1.9);
+ assert.deepEqual(errors,[]);assert.deepEqual(offsite,[]);assert.deepEqual(failed,[]);
+ const c=await b.newContext({reducedMotion:'reduce'});await c.addInitScript(()=>Object.defineProperty(Navigator.prototype,'gpu',{get:()=>undefined, configurable:true}));
+ const w=await c.newPage(); await w.goto(base); await w.waitForFunction(()=>document.querySelector('#summary').textContent.includes('WebGL') && document.querySelector('#summary').textContent.includes('已绑骨'));
+ console.log('fallback',await w.locator('#summary').innerText());await w.locator('#clip').selectOption({label:'挥手问好'});await w.waitForFunction(()=>Number(document.querySelector('#seek').value)>.1);
+ console.log('PASS');
+ }finally{await b.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});
