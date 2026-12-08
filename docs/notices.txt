@@ -1,3 +1,6 @@
+主页导览员：复用原已公开的主页角色模型与动作；不含录音或声纹，非 CC0 素材。
+https://mizy.github.io/
+
 原创示例：潮汐机器人、余烬机器人及其 GLB、PMX、VMD 文件（含 4 个姿势）仅就这些原创素材采用 CC0 1.0 通用许可，可复制、修改和再分发。
 https://creativecommons.org/publicdomain/zero/1.0/
 

@@ -48,6 +48,23 @@ def write_models(out,rig,spec,keys,name,only_model):
     (out/f'{name}.pmx').write_bytes(body)
     if only_model:return
     motions={n:(length,sequence) for n,(length,sequence) in zip(('idle','wave','nod','no','look','open','bow','point','stretch','elbows'),keys.values())}
+    # Original non-derivative loops for the two robot rigs, not named-song choreography.
+    def step(side, tilt=18):
+        return {'hips':(0,0,-side*8),'spine':(4,0,side*12),'head':(-4,0,-side*8),
+                'upperArmL':(side*tilt,-13,9),'upperArmR':(-side*tilt,13,-9),
+                'lowerArmL':(-27,0,side*18),'lowerArmR':(-27,0,side*18),
+                'thighL':(side*20,0,0),'shinL':(-16 if side>0 else 0,0,0),
+                'thighR':(-side*20,0,0),'shinR':(-16 if side<0 else 0,0,0)}
+    motions.update({
+        'dance-groove':(108,[(15,step(1)),(39,step(-1)),(65,step(1)),(91,step(-1))]),
+        'dance-pop':(104,[(14,step(1,38)),(25,step(1,-21)),(42,step(-1,38)),(54,step(-1,-21)),
+                           (72,{'spine':(-15,0,0),'upperArmL':(17,-57,4),'upperArmR':(17,57,4)}),
+                           (87,{'head':(10,0,4),'lowerArmL':(-66,0,0),'lowerArmR':(-66,0,0)})]),
+        'dance-sway':(122,[(20,{'spine':(0,19,-9),'upperArmL':(38,-32,0),'upperArmR':(-12,21,0)}),
+                           (47,{'spine':(6,-12,0),'lowerArmL':(-56,0,12),'lowerArmR':(-51,0,-11)}),
+                           (72,{'spine':(0,-19,9),'upperArmR':(38,32,0),'upperArmL':(-12,-21,0)}),
+                           (100,{'spine':(6,12,0),'lowerArmR':(-56,0,-12),'lowerArmL':(-51,0,11)})]),
+    })
     poses={
       'a-pose':{},
       't-pose':{'upperArmL':(0,-54,0),'upperArmR':(0,54,0)},

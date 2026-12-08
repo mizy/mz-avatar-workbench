@@ -3508,7 +3508,10 @@ var LINGER_MS = 400;
 var PivotGizmo = class {
 	scene;
 	invalidate;
-	sprite = null;
+	marker = null;
+	anchor = new THREE.Vector3();
+	view = new THREE.Vector3();
+	shown = false;
 	size = new THREE.Vector2();
 	hideTimer = 0;
 	dragging = false;
@@ -3522,41 +3525,57 @@ var PivotGizmo = class {
 	}
 	endGesture() {
 		this.dragging = false;
-		if (this.sprite?.visible) this.hideTimer = window.setTimeout(() => this.hide(), LINGER_MS);
+		if (this.shown) this.hideTimer = window.setTimeout(() => this.hide(), LINGER_MS);
 	}
 	showAt(point) {
 		if (!this.dragging) return;
-		if (this.sprite === null) {
-			this.sprite = createSprite();
-			this.scene.add(this.sprite);
+		if (this.marker === null) {
+			this.marker = createMarker();
+			this.scene.add(this.marker);
 		}
-		this.sprite.position.copy(point);
-		this.sprite.visible = true;
+		this.anchor.copy(point);
+		this.shown = true;
 	}
-	/** SpriteNodeMaterial handles perspective depth. The projection sets the size in CSS pixels. */
+	/** Draw a camera-facing mesh at the anchor's screen position, inside the active depth range. */
 	sync(camera, renderer) {
-		if (!this.sprite?.visible) return;
+		const marker = this.marker;
+		if (!marker || !this.shown) return;
+		camera.updateWorldMatrix(true, false);
+		this.view.copy(this.anchor).applyMatrix4(camera.matrixWorldInverse);
+		const depth = -this.view.z;
+		marker.visible = depth > 0;
+		if (!marker.visible) return;
+		const padding = (camera.far - camera.near) * .2;
+		const d = THREE.MathUtils.clamp(depth, camera.near + padding, camera.far - padding);
+		const perspective = "isPerspectiveCamera" in camera && camera.isPerspectiveCamera;
+		if (perspective) this.view.multiplyScalar(d / depth);
+		this.view.z = -d;
+		marker.position.copy(this.view).applyMatrix4(camera.matrixWorld);
+		marker.quaternion.copy(camera.quaternion);
 		renderer.getSize(this.size);
 		const projection = camera.projectionMatrix.elements;
-		this.sprite.scale.set(52 / (this.size.x * projection[0]), 52 / (this.size.y * projection[5]), 1);
+		const scale = perspective ? d : 1;
+		marker.scale.set(52 * scale / (this.size.x * projection[0]), 52 * scale / (this.size.y * projection[5]), 1);
 	}
 	hide() {
 		window.clearTimeout(this.hideTimer);
 		this.hideTimer = 0;
-		if (!this.sprite?.visible) return;
-		this.sprite.visible = false;
+		if (!this.shown) return;
+		this.shown = false;
+		if (this.marker) this.marker.visible = false;
 		this.invalidate();
 	}
 	dispose() {
 		window.clearTimeout(this.hideTimer);
-		if (this.sprite === null) return;
-		this.scene.remove(this.sprite);
-		this.sprite.material.map?.dispose();
-		this.sprite.material.dispose();
-		this.sprite = null;
+		if (this.marker === null) return;
+		this.scene.remove(this.marker);
+		this.marker.material.map?.dispose();
+		this.marker.material.dispose();
+		this.marker.geometry.dispose();
+		this.marker = null;
 	}
 };
-function createSprite() {
+function createMarker() {
 	const canvas = document.createElement("canvas");
 	canvas.width = canvas.height = 104;
 	const ctx = canvas.getContext("2d");
@@ -3583,18 +3602,18 @@ function createSprite() {
 	ctx.fill();
 	const map = new THREE.CanvasTexture(canvas);
 	map.colorSpace = THREE.SRGBColorSpace;
-	const material = new THREE.SpriteNodeMaterial({
+	const material = new THREE.MeshBasicMaterial({
 		map,
-		sizeAttenuation: false,
 		transparent: true,
 		depthTest: false,
 		depthWrite: false,
 		toneMapped: false
 	});
-	const sprite = new THREE.Sprite(material);
-	sprite.frustumCulled = false;
-	sprite.renderOrder = 1e3;
-	return sprite;
+	const marker = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+	marker.visible = false;
+	marker.frustumCulled = false;
+	marker.renderOrder = 1e3;
+	return marker;
 }
 //#endregion
 //#region src/renderer/geometry/pickScene.ts

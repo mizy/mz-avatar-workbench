@@ -1,11 +1,12 @@
 import { SkeletonHelper } from 'three';
 import { openStage, disposeRoot } from './stage.mjs';
 import { parseGLB, prepareGltfMotion } from './glb.mjs';
-import {catalog,motions as demoMotions,poses,readBuiltIn} from './library.mjs';
+import {catalog,motions as demoMotions,dances,poses,readBuiltIn,readLocalCatalog,readLocalCharacter} from './library.mjs';
+import {studioActions} from './studio-motions.mjs';
 
 const $=id=>document.getElementById(id);
 let stage, stagePromise, active, ticker=0, revision=0, motionRevision=0, abort, helper;
-let clips=[], drivers, motion, seconds=0, previous=0, playing=false;
+let clips=[], drivers, motion, seconds=0, previous=0, playing=false, scrubbing=false, resumeAfterScrub=false;
 let mmdFiles=[], mmdModels=[], mmdCurrent, cancelArchive, installEvent;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const status=t=>{ $('status').textContent=t; };
@@ -38,7 +39,7 @@ function tick(now) {
   sample(target);ticker=requestAnimationFrame(tick);
 }
 function clearMotion() {
-  ++motionRevision;seconds=0;setPlaying(false);motion?.dispose();motion=undefined;
+  ++motionRevision;seconds=0;scrubbing=false;resumeAfterScrub=false;setPlaying(false);motion?.dispose();motion=undefined;
   $('seek').max='1';$('seek').disabled=true;$('play').disabled=true;$('reset').disabled=true;motionTime();redraw();
 }
 function clearSkeleton() {
@@ -72,6 +73,25 @@ function mountModel(model,name) {
 function setClipOptions(items) {
   clips=items;$('clip').replaceChildren(...(items.length?items.map((c,i)=>new Option(c.label,String(i))):[new Option('暂无动作','')]));
   $('clip').disabled=!items.length;
+  buildQuickActions(items);
+}
+function selectItem(index,autoplay=true){
+  if(!clips[index])return;
+  $('clip').value=String(index);
+  selectClip(index,{autoplay});
+}
+function buildQuickActions(items){
+  const box=$('quick-actions');
+  const picks=items.map((c,index)=>({c,index})).filter(({c})=>c.dance);
+  if(!picks.length)for(const [index,c] of items.slice(0,3).entries())if(!c.pose)picks.push({c,index});
+  box.hidden=picks.length===0;box.replaceChildren();
+  if(!picks.length)return;
+  const label=document.createElement('span');label.textContent=picks.some(x=>x.c.dance)?'舞蹈试播':'快速试播';
+  box.append(label);
+  for(const {c,index} of picks){
+    const b=document.createElement('button');b.type='button';b.dataset.quick=String(index);b.textContent=c.label;
+    b.setAttribute('aria-pressed','false');b.addEventListener('click',()=>selectItem(index));box.append(b);
+  }
 }
 async function selectClip(index,{autoplay=false}={}) {
   const c=clips[index];if(!c)return;
@@ -87,6 +107,7 @@ async function selectClip(index,{autoplay=false}={}) {
     $('seek').max=String(motion.duration);$('seek').disabled=$('play').disabled=$('reset').disabled=false;
     sample(0);note(c.hint || '拖动进度条可逐帧检查。');
     for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed',String(c.pose===b.dataset.pose));
+    for(const b of document.querySelectorAll('[data-quick]'))b.setAttribute('aria-pressed',String(Number(b.dataset.quick)===index));
     if(c.pose){$('play').disabled=true;$('seek').disabled=true;}
     else if(autoplay)setPlaying(true);
   }catch(err){if(token===motionRevision){clearMotion();const msg=err?.message??'动作加载失败。';note(msg);status(msg);$('status').dataset.error='true';}}
@@ -94,18 +115,26 @@ async function selectClip(index,{autoplay=false}={}) {
 const getStage=()=>stagePromise??=(openStage($('canvas')).then(s=>stage=s));
 function showBuiltIn(key){
   for(const b of document.querySelectorAll('[data-demo]'))b.setAttribute('aria-pressed',String(b.dataset.demo===key));
+  for(const b of document.querySelectorAll('[data-local]'))b.setAttribute('aria-pressed',String(b.dataset.local===key));
   $('pose-buttons').hidden=!catalog[key]?.mmd;
   for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed','false');
 }
 function start(text){
   const id=++revision;
+  ++motionRevision;
   $('status').dataset.error='false';
   abort?.abort();abort=new AbortController();
   cancelArchive?.();
-  clearMotion();setClipOptions([]);setLoading(true,text);status(text);
-  $('vmd').disabled=true;showBuiltIn(undefined);return id;
+  setPlaying(false);setLoading(true,text);status(text);
+  document.querySelector('.transport').inert=true;$('quick-actions').inert=true;
+  $('vmd').disabled=true;return id;
 }
-function done(id,msg,failed=false){if(id===revision){setLoading(false);status(msg);$('status').dataset.error=String(failed);}}
+function done(id,msg,failed=false){
+  if(id!==revision)return;
+  setLoading(false);status(msg);$('status').dataset.error=String(failed);
+  document.querySelector('.transport').inert=false;$('quick-actions').inert=false;
+  if(failed)$('vmd').disabled=active?.format!=='mmd';
+}
 const mmdLib=()=>import('./mmd.mjs');
 async function openGLB(file,demo,request){
   const id=request??start('正在读取本机 GLB…');
@@ -114,9 +143,11 @@ async function openGLB(file,demo,request){
     if(id!==revision){disposeRoot(m.root);return;}
     mmdCurrent=undefined;mmdFiles=[];mmdModels=[];$('mmd-model-row').hidden=true;
     mountModel(m,demo?.label??file.name);
-    if(demo)showBuiltIn(demo.key);
+    if(demo?.studio)setClipOptions(studioActions(m.root));
+    if(demo?.key==='cc0'){for(const c of clips)if(c.label==='舞步')c.dance=true;buildQuickActions(clips);}
+    showBuiltIn(demo?.key);
     if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
-    done(id,demo?'内置示例，支持动作试播。':'本机 GLB 已打开，不上传。');
+    done(id,demo&&!demo.local?'内置示例，支持动作试播。':'本机 GLB 已打开，不上传。');
   }catch(e){done(id,e?.message??'无法打开 GLB。',true);}
 }
 async function loadDemo(key='glb'){
@@ -143,7 +174,7 @@ async function inspectVmd(file) {
 }
 function mmdDriver(fileOrName,mesh,labels={}){
   const {label,hint,pose}=labels;
-  return {label:label??fileOrName.name,hint:hint??'按模型里的骨骼和表情名称匹配。',pose,build:async isCurrent=>{
+  return {label:label??fileOrName.name,hint:hint??'按模型里的骨骼和表情名称匹配。',pose,dance:labels.dance,build:async isCurrent=>{
     const signal=abort.signal;
     const file=typeof fileOrName==='string'?await readBuiltIn(fileOrName+'.vmd',signal):fileOrName;
     if(!isCurrent())return;
@@ -154,21 +185,46 @@ function mmdDriver(fileOrName,mesh,labels={}){
     return lib.prepareMmdMotion(mesh,clip);
   }};
 }
-async function openMmd(id,file,files,builtin){
+async function openMmd(id,file,files,builtin,local){
   try{
     const [lib]=await Promise.all([mmdLib(),getStage(),inspectModelHeader(file)]);
     if(id!==revision)return;
     const m=await lib.parseMMD(file,files);
     if(id!==revision){disposeRoot(m.root);return;}
-    mountModel(m,builtin?catalog[builtin].label:file.name);mmdCurrent=m.mesh;$('vmd').disabled=false;
-    if(builtin)showBuiltIn(builtin);
+    mountModel(m,builtin?catalog[builtin].label:local?.name??file.name);mmdCurrent=m.mesh;$('vmd').disabled=false;
+    showBuiltIn(builtin??local?.id);
     drivers=builtin?[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
+      ...dances.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'原创 VMD 舞蹈 · CC0',dance:true})),
       ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))]:lib.motionFiles(files).map(f=>mmdDriver(f,m.mesh));
     setClipOptions(drivers);
     if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
     else note('请添加与当前角色匹配的 VMD。');
     done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:(builtin?'内置 PMX，动作和姿势无需上传。':'MMD 已打开。模型和贴图均在本机读取。'));
   }catch(e){done(id,e?.message??'无法打开 MMD 模型。',true);}
+}
+async function openLocal(entry){
+  const id=start('正在打开本机角色…');
+  try{
+    const {file,files}=await readLocalCharacter(entry,abort.signal);
+    if(id!==revision)return;
+    if(files)await openMmd(id,file,files,undefined,entry);
+    else await openGLB(file,{label:entry.name,key:entry.id,local:true},id);
+  }catch(e){done(id,e?.message??'无法打开本机角色。',true);}
+}
+async function showLocalShelf(){
+  try{
+    const entries=await readLocalCatalog();
+    if(!Array.isArray(entries)||!entries.length)return;
+    const order={MMD:0,Rig:1,Other:2}, kind=x=>x.files?'MMD':x.rigged?'Rig':'Other';
+    entries.sort((a,b)=>order[kind(a)]-order[kind(b)]);
+    for(const entry of entries){
+      const b=document.createElement('button'),name=document.createElement('strong'),format=document.createElement('span');
+      b.type='button';b.dataset.local=entry.id;b.setAttribute('aria-pressed','false');
+      name.textContent=entry.name;format.textContent=entry.files?'MMD':entry.rigged?'带骨骼':'静态';
+      b.append(name,format);b.addEventListener('click',()=>openLocal(entry));$('local-avatars').append(b);
+    }
+    $('local-shelf').hidden=false;$('local-shortcut').hidden=false;
+  }catch{} // Public and standalone copies have no private shelf.
 }
 function extract(file,id) {
   return new Promise((resolve,reject)=>{
@@ -222,7 +278,15 @@ for(const b of document.querySelectorAll('[data-pose]'))b.addEventListener('clic
 $('play').addEventListener('click',()=>{if(!playing&&motion&&seconds>=motion.duration)sample(0);setPlaying(!playing);});
 $('reset').addEventListener('click',()=>{const i=Number($('clip').value);selectClip(i);});
 $('clip').addEventListener('change',()=>selectClip(Number($('clip').value),{autoplay:true}));
-$('seek').addEventListener('input',()=>{setPlaying(false);sample(Number($('seek').value));});
+$('seek').addEventListener('pointerdown',()=>{scrubbing=true;resumeAfterScrub=playing;setPlaying(false);});
+$('seek').addEventListener('input',()=>{if(!scrubbing)setPlaying(false);sample(Number($('seek').value));});
+window.addEventListener('pointerup',()=>{if(!scrubbing)return;scrubbing=false;if(resumeAfterScrub)setPlaying(true);});
+window.addEventListener('pointercancel',()=>{scrubbing=false;resumeAfterScrub=false;});
+document.addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.repeat||e.altKey||e.metaKey||e.ctrlKey||$('play').disabled)return;
+  if(e.target.closest('button,input,select,textarea,a,summary,[contenteditable]')||document.querySelector('.transport').inert)return;
+  e.preventDefault();$('play').click();
+});
 $('glb').addEventListener('change',({target})=>{ const f=target.files[0];if(f)openGLB(f);target.value=''; });
 $('folder').addEventListener('change',({target})=>{const f=[...target.files];if(f.length)openFiles({files:f});target.value='';});
 $('package').addEventListener('change',({target})=>{const f=target.files[0];if(f)openFiles(f.name.toLowerCase().endsWith('.zip')?{archive:f}:{files:[f]});target.value='';});
@@ -242,4 +306,5 @@ $('install').addEventListener('click',async()=>{
 const signal=()=>{const online=navigator.onLine;$('network').textContent=online?'在线':'离线可用';$('network').dataset.offline=String(!online);};
 window.addEventListener('online',signal);window.addEventListener('offline',signal);signal();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{$('network').textContent='离线缓存未启用';});
-loadDemo();
+loadDemo('guide');
+showLocalShelf();

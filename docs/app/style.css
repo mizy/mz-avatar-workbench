@@ -104,3 +104,14 @@ footer{display:flex;justify-content:space-between;gap:1rem;border-top:1px solid 
 @media(max-width:350px){.network{display:none}.view-controls button{padding-inline:.46rem}.intro h1{font-size:2rem}}
 @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 .status[data-error=true]{color:#913824;font-weight:650}
+
+.quick-actions:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;padding-top:8px}
+.quick-actions>span,.section-label>span{color:var(--muted);font-size:.74rem}
+.quick-actions button{background:transparent;border-color:transparent;padding:.3rem .58rem;color:var(--accent);font-size:.81rem}
+.quick-actions button[aria-pressed=true]{background:var(--wash);border-color:#73a7a1;font-weight:740}
+.sources{padding-left:1.1rem;font-size:.85rem;margin:.45rem 0 .55rem}
+.sources li{margin:.32rem 0}
+.local-avatars button{grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:760px){.quick-actions:not([hidden]){padding-top:4px;column-gap:5px}.quick-actions button{padding-inline:.34rem}}
+.top-actions>a{font-size:.81rem;white-space:nowrap}
+@media(max-width:450px){.top-actions:has(#local-shortcut:not([hidden])) .network{display:none}}
