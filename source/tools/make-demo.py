@@ -4,6 +4,7 @@ from pathlib import Path
 import bpy
 from mathutils import Euler,Vector
 
+ember="--ember" in sys.argv
 out=Path(sys.argv[-1]);out.parent.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
@@ -35,6 +36,8 @@ def mat(n,c,rough=.6,glow=0):
 teal=mat('Lagoon',(.045,.52,.45));ink=mat('Ink',(.018,.042,.087))
 yellow=mat('Apricot',(.98,.41,.115));white=mat('Porcelain',(.83,.91,.84))
 cyan=mat('Indicator',(.3,.94,.89),.52,.5)
+if ember:
+ teal=mat('Ember coral',(.82,.21,.07));yellow=mat('Warm gold',(1,.62,.11));cyan=mat('Warm eyes',(1,.8,.32),.52,.5)
 def add(name,p,scale,m,bone,rot=None,style='sphere'):
  if style=='box':
   bpy.ops.mesh.primitive_cube_add(size=2,location=p);o=bpy.context.object;o.scale=scale
@@ -58,7 +61,7 @@ def limb(b,r,m):
 add('Torso',(0,0,.85),(.249,.164,.255),teal,'spine',style='box')
 add('Screen',(0,-.158,.862),(.138,.018,.116),ink,'spine',style='box')
 add('Lamp',(0,-.176,.87),(.051,.013,.051),yellow,'spine')
-add('Head case',(0,0,1.30),(.319,.241,.253),teal,'head',style='box')
+add('Head case',(0,0,1.30),(.319,.241,.253),teal,'head',style='sphere' if ember else 'box')
 add('Face glass',(0,-.229,1.288),(.235,.027,.148),ink,'head',style='box')
 for s,k in [(1,'L'),(-1,'R')]:
  add('Eye '+k,(s*.105,-.253,1.316),(.037,.014,.052),cyan,'head')
@@ -69,8 +72,9 @@ for s,k in [(1,'L'),(-1,'R')]:
   add(b+' joint '+k,spec[b+k][0],(rad,rad,rad),m,b+k)
  add('Shoe '+k,(s*.13,-.064,.065),(.083,.133,.062),white,'foot'+k,style='box')
 add('Smile',(0,-.256,1.233),(.051,.009,.009),cyan,'head',style='box')
-add('Antenna',(0,.02,1.583),(.024,.024,.086),ink,'head')
-add('Antenna light',(0,.02,1.652),(.048,.048,.048),yellow,'head')
+for x in ((-.14,.14) if ember else (0,)):
+ add('Antenna '+str(x),(x,.02,1.553 if ember else 1.583),(.024,.024,.086),ink,'head')
+ add('Antenna light '+str(x),(x,.02,1.625 if ember else 1.652),(.048,.048,.048),yellow,'head')
 keys={
 '轻微待机':(91,[(19,{'spine':(2,0,-2),'head':(-4,1,3)}),(52,{'spine':(-1,0,1),'head':(2,-2,-2)}),(76,{'head':(-1,0,2)})]),
 '挥手问好':(85,[(20,{'upperArmL':(6,-48,3),'lowerArmL':(-8,-75,10),'head':(0,3,5)}),(34,{'upperArmL':(6,-48,3),'lowerArmL':(-8,-66,10),'handL':(0,17,7)}),(48,{'upperArmL':(6,-48,3),'lowerArmL':(-8,-76,10),'handL':(0,-16,0)}),(63,{'upperArmL':(6,-48,3),'lowerArmL':(-8,-67,10)})]),
@@ -98,3 +102,10 @@ for name,(end,motions) in keys.items():
 for b in rig.pose.bones:b.rotation_quaternion=(1,0,0,0)
 sc.frame_set(1)
 bpy.ops.export_scene.gltf(filepath=str(out.resolve()),export_format='GLB',export_animation_mode='NLA_TRACKS',export_frame_range=False,export_force_sampling=True)
+
+
+if "--mmd" in sys.argv:
+ import importlib.util
+ module=importlib.util.spec_from_file_location("demo_mmd",Path(__file__).with_name("demo_mmd.py"))
+ helper=importlib.util.module_from_spec(module);module.loader.exec_module(helper)
+ helper.write_models(out.parent,rig,spec,keys, "ember" if ember else "lagoon",ember)

@@ -1,6 +1,7 @@
 import { SkeletonHelper } from 'three';
 import { openStage, disposeRoot } from './stage.mjs';
 import { parseGLB, prepareGltfMotion } from './glb.mjs';
+import {catalog,motions as demoMotions,poses,readBuiltIn} from './library.mjs';
 
 const $=id=>document.getElementById(id);
 let stage, stagePromise, active, ticker=0, revision=0, motionRevision=0, abort, helper;
@@ -85,37 +86,47 @@ async function selectClip(index,{autoplay=false}={}) {
     if(!Number.isFinite(motion.duration)||motion.duration<=0)throw Error('动作没有有效的时间轴。');
     $('seek').max=String(motion.duration);$('seek').disabled=$('play').disabled=$('reset').disabled=false;
     sample(0);note(c.hint || '拖动进度条可逐帧检查。');
-    if(autoplay)setPlaying(true);
+    for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed',String(c.pose===b.dataset.pose));
+    if(c.pose){$('play').disabled=true;$('seek').disabled=true;}
+    else if(autoplay)setPlaying(true);
   }catch(err){if(token===motionRevision){clearMotion();note(err?.message??'动作加载失败。');}}
 }
 const getStage=()=>stagePromise??=(openStage($('canvas')).then(s=>stage=s));
+function showBuiltIn(key){
+  for(const b of document.querySelectorAll('[data-demo]'))b.setAttribute('aria-pressed',String(b.dataset.demo===key));
+  $('pose-buttons').hidden=!catalog[key]?.mmd;
+  for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed','false');
+}
 function start(text){
   const id=++revision;
   abort?.abort();abort=new AbortController();
   cancelArchive?.();
   clearMotion();setClipOptions([]);setLoading(true,text);status(text);
-  $('vmd').disabled=true;return id;
+  $('vmd').disabled=true;showBuiltIn(undefined);return id;
 }
 function done(id,msg){if(id===revision){setLoading(false);status(msg);}}
 const mmdLib=()=>import('./mmd.mjs');
-async function openGLB(file,demo=false){
-  const id=start(demo?'正在加载内置角色…':'正在读取本机 GLB…');
+async function openGLB(file,demo,request){
+  const id=request??start('正在读取本机 GLB…');
   try{
     const [m]=await Promise.all([parseGLB(file),getStage()]);
     if(id!==revision){disposeRoot(m.root);return;}
     mmdCurrent=undefined;mmdFiles=[];mmdModels=[];$('mmd-model-row').hidden=true;
-    mountModel(m,demo?'潮汐机器人':file.name);
-    if(clips.length)await selectClip(0,{autoplay:demo&&!reduced.matches});
+    mountModel(m,demo?.label??file.name);
+    if(demo)showBuiltIn(demo.key);
+    if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
     done(id,demo?'内置示例，支持动作试播。':'本机 GLB 已打开，不上传。');
   }catch(e){done(id,e?.message??'无法打开 GLB。');}
 }
-async function loadDemo(){
+async function loadDemo(key='glb'){
+  const asset=catalog[key];if(!asset)return;
   const id=start('正在加载内置角色…');
+  const signal=abort.signal;
   try{
-    const res=await fetch(new URL('../assets/lagoon.glb',import.meta.url),{signal:abort.signal});
-    if(!res.ok)throw Error('找不到示例角色，请联网重试。');
-    const body=await res.blob();if(id!==revision)return;
-    await openGLB(new File([body],'Lagoon-Animated.glb'),true);
+    const file=await readBuiltIn(asset.model,signal);
+    if(id!==revision)return;
+    if(!asset.mmd)return openGLB(file,{...asset,key},id);
+    await openMmd(id,file,[file],key);
   }catch(e){done(id,e?.message??'无法打开演示角色。');}
 }
 async function inspectModelHeader(file) {
@@ -129,8 +140,12 @@ async function inspectVmd(file) {
   const head=new TextDecoder().decode(await file.slice(0,30).arrayBuffer());
   if(!head.startsWith('Vocaloid Motion Data'))throw Error('文件内容不是有效的 VMD 动作。');
 }
-function mmdDriver(file,mesh){
-  return {label:file.name,hint:'按模型里的骨骼和表情名称匹配。',build:async isCurrent=>{
+function mmdDriver(fileOrName,mesh,labels={}){
+  const {label,hint,pose}=labels;
+  return {label:label??fileOrName.name,hint:hint??'按模型里的骨骼和表情名称匹配。',pose,build:async isCurrent=>{
+    const signal=abort.signal;
+    const file=typeof fileOrName==='string'?await readBuiltIn(fileOrName+'.vmd',signal):fileOrName;
+    if(!isCurrent())return;
     await inspectVmd(file);
     const lib=await mmdLib();
     const clip=await lib.readVMD(file,mesh);
@@ -138,17 +153,20 @@ function mmdDriver(file,mesh){
     return lib.prepareMmdMotion(mesh,clip);
   }};
 }
-async function openMmd(id,file,files){
+async function openMmd(id,file,files,builtin){
   try{
     const [lib]=await Promise.all([mmdLib(),getStage(),inspectModelHeader(file)]);
     if(id!==revision)return;
     const m=await lib.parseMMD(file,files);
     if(id!==revision){disposeRoot(m.root);return;}
-    mountModel(m,file.name);mmdCurrent=m.mesh;$('vmd').disabled=false;
-    drivers=lib.motionFiles(files).map(f=>mmdDriver(f,m.mesh));setClipOptions(drivers);
-    if(clips.length)await selectClip(0);
+    mountModel(m,builtin?catalog[builtin].label:file.name);mmdCurrent=m.mesh;$('vmd').disabled=false;
+    if(builtin)showBuiltIn(builtin);
+    drivers=builtin?[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
+      ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))]:lib.motionFiles(files).map(f=>mmdDriver(f,m.mesh));
+    setClipOptions(drivers);
+    if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
     else note('请添加与当前角色匹配的 VMD。');
-    done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:'MMD 已打开。模型和贴图均在本机读取。');
+    done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:(builtin?'内置 PMX，动作和姿势无需上传。':'MMD 已打开。模型和贴图均在本机读取。'));
   }catch(e){done(id,e?.message??'无法打开 MMD 模型。');}
 }
 function extract(file,id) {
@@ -190,7 +208,11 @@ $('show-skeleton').addEventListener('change',()=>{
   else{helper?.removeFromParent();helper?.dispose();helper=undefined;}
   redraw();
 });
-$('demo').addEventListener('click',loadDemo);
+for(const b of document.querySelectorAll('[data-demo]'))b.addEventListener('click',()=>loadDemo(b.dataset.demo));
+for(const b of document.querySelectorAll('[data-pose]'))b.addEventListener('click',()=>{
+  const i=clips.findIndex(c=>c.pose===b.dataset.pose);if(i<0)return;
+  $('clip').value=String(i);selectClip(i);
+});
 $('play').addEventListener('click',()=>{if(!playing&&motion&&seconds>=motion.duration)sample(0);setPlaying(!playing);});
 $('reset').addEventListener('click',()=>{const i=Number($('clip').value);selectClip(i);});
 $('clip').addEventListener('change',()=>selectClip(Number($('clip').value),{autoplay:true}));

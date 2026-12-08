@@ -3,9 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const backdrop = 0x20323a;
 
 export async function openStage(canvas) {
+  const sdk = await import('../viewer/index.js');
   if (navigator.gpu) {
     try {
-      const {createModelViewer} = await import('../viewer/index.js');
+      const {createModelViewer} = sdk;
       const viewer = await createModelViewer(canvas,{edges:false,background:backdrop});
       const {stage}=viewer;
       stage.setGridVisible(false);
@@ -22,9 +23,9 @@ export async function openStage(canvas) {
           return handle;
         },
         remove(handle){ stage.removeModel(handle.id); },
-        view(direction){ stage.setViewDirection(direction,false); stage.invalidate(); },
-        layer(obj){ stage.scene.add(obj); stage.invalidate(); },
-        invalidate(){stage.invalidate();}
+        view(direction){ stage.setViewDirection(direction,false); stage.requestRender(); },
+        layer(obj){ stage.scene.add(obj); stage.requestRender(); },
+        invalidate(){stage.requestRender();}
       };
     } catch {
       // A canvas bound to WebGPU cannot be repurposed for WebGL. Use a fresh node.
@@ -32,9 +33,31 @@ export async function openStage(canvas) {
       canvas.replaceWith(next); canvas=next;
     }
   }
-  return openWebGL(canvas);
+  return openWebGL(canvas,sdk);
 }
-function openWebGL(canvas) {
+// The MMD loader uses a WebGPU NodeMaterial. WebGL preserves color/maps with Phong instead.
+function useWebGLMaterials(root) {
+  const replacements=new Map();
+  const convert=m=>{
+    if(!m.isNodeMaterial)return m;
+    if(replacements.has(m))return replacements.get(m);
+    const compatible=new THREE.MeshPhongMaterial({
+      color:m.color, emissive:m.emissive, specular:m.specular, shininess:m.shininess,
+      map:m.map, alphaMap:m.alphaMap, opacity:m.opacity, transparent:m.transparent,
+      depthWrite:m.depthWrite, side:m.side, alphaTest:m.alphaTest
+    });
+    compatible.name=m.name;
+    replacements.set(m,compatible);return compatible;
+  };
+  root.traverse(o=>{
+    if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(convert):convert(o.material);
+  });
+  for(const m of replacements.keys()) {
+    m.gradientMap?.dispose();
+    m.dispose(); // Maps adopted by the compatibility material stay alive.
+  }
+}
+function openWebGL(canvas,{AnimatedDepthBounds,ViewDepthBounds}) {
   const gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
   if(!gl) throw new Error('浏览器未提供 WebGPU 或 WebGL 2。请开启硬件加速，或用支持 3D 的浏览器。');
   const renderer=new THREE.WebGLRenderer({canvas,context:gl,antialias:true});
@@ -50,10 +73,12 @@ function openWebGL(canvas) {
   const key=new THREE.DirectionalLight(0xffe0c3,2.05); key.position.set(-3,5,6);
   const rim=new THREE.DirectionalLight(0x9ecbfd,1.1); rim.position.set(4,3,-6);
   scene.add(ambient,key,rim);
-  let h=1, dist=6, anim=0;
+  let h=1, dist=6, anim=0, activeRoot;
+  const pose = new AnimatedDepthBounds(), depth = new ViewDepthBounds();
   const invalidate=()=>{
     if (!anim) anim=requestAnimationFrame(()=>{
-      anim=0; renderer.render(scene,camera);
+      anim=0; if(activeRoot)depth.apply(camera,[pose.update(activeRoot)]);
+      renderer.render(scene,camera);
     });
   };
   controls.addEventListener('change',invalidate);
@@ -73,7 +98,7 @@ function openWebGL(canvas) {
   return {
     badge:'WebGL 2',
     load(model) {
-      const root=model.root;scene.add(root);root.updateMatrixWorld(true);
+      const root=model.root;if(model.format==='mmd')useWebGLMaterials(root);scene.add(root);root.updateMatrixWorld(true);
       const bb=new THREE.Box3().setFromObject(root,true);
       if (bb.isEmpty()) {root.removeFromParent();throw Error('模型没有可显示的网格。');}
       const size=bb.getSize(new THREE.Vector3()); const extent=Math.max(...size.toArray(),.001);
@@ -83,10 +108,10 @@ function openWebGL(canvas) {
       ambient.intensity=model.format==='mmd'?.44:1.37;
       key.intensity=model.format==='mmd'?.54:2.05;
       rim.intensity=model.format==='mmd'?.14:1.1;
-      resize();view([0,0,1]);
+      activeRoot=root;resize();view([0,0,1]);
       return {root};
     },
-    remove(handle){disposeRoot(handle.root);invalidate();},
+    remove(handle){pose.dispose();activeRoot=undefined;disposeRoot(handle.root);invalidate();},
     view,
     layer(obj){scene.add(obj);invalidate();},
     invalidate

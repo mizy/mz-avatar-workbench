@@ -1,4 +1,9 @@
-公开示例：原创几何与动画。此网站不包含外部角色文件。
+原创示例：潮汐机器人、余烬机器人及其 GLB、PMX、VMD 文件（含 4 个姿势）仅就这些原创素材采用 CC0 1.0 通用许可，可复制、修改和再分发。
+https://creativecommons.org/publicdomain/zero/1.0/
+
+通用人偶与动作按 CC0 开放。原始动作：Quaternius Universal Animation Library；整理、重定向与 GLB 导出：KinemIQ。本站将六段动作合并到同骨架人偶 GLB。
+https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0
+https://quaternius.com/packs/universalanimationlibrary.html
 
 mz-3d-viewer：viewer/LICENSE-mz-3d-viewer.txt
 Three.js：viewer/three/LICENSE.txt

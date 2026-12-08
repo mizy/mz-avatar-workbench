@@ -1846,6 +1846,129 @@ var SceneSelection = class {
 	}
 };
 //#endregion
+//#region src/interaction/navigation/animatedDepthBounds.ts
+var isMesh = (object) => object.isMesh === true;
+var isSkinned = (object) => object.isSkinnedMesh === true;
+/** @entry Enable fresh camera bounds for articulated GLBs and embedded skinned scenes. */
+function hasPoseMeshes(root) {
+	let result = false;
+	root.traverse((object) => {
+		if (isSkinned(object) || isMesh(object) && object.morphTargetInfluences?.length) result = true;
+	});
+	return result;
+}
+function collectInfluence(mesh) {
+	const position = mesh.geometry.getAttribute("position");
+	const weights = mesh.geometry.getAttribute("skinWeight");
+	const indices = mesh.geometry.getAttribute("skinIndex");
+	if (!position || !weights || !indices) return void 0;
+	const influence = mesh.skeleton.bones.map(() => new THREE.Box3());
+	const point = new THREE.Vector3();
+	for (let i = 0; i < position.count; i++) {
+		point.set(position.getX(i), position.getY(i), position.getZ(i));
+		let sum = 0;
+		for (let j = 0; j < 4; j++) {
+			const weight = weights.getComponent(i, j);
+			if (weight === 0) continue;
+			const box = influence[indices.getComponent(i, j)];
+			if (!(weight > 0) || !box) return void 0;
+			box.expandByPoint(point);
+			sum += weight;
+		}
+		if (Math.abs(sum - 1) > 1e-5) return void 0;
+	}
+	return {
+		mesh,
+		influence,
+		deltas: collectMorphDeltas(mesh.geometry)
+	};
+}
+function collectMorphDeltas(geometry) {
+	const base = geometry.getAttribute("position");
+	const delta = new THREE.Vector3();
+	const original = new THREE.Vector3();
+	return (geometry.morphAttributes.position ?? []).map((morph) => {
+		const box = new THREE.Box3();
+		for (let i = 0; i < morph.count; i++) {
+			delta.set(morph.getX(i), morph.getY(i), morph.getZ(i));
+			if (!geometry.morphTargetsRelative) delta.sub(original.set(base.getX(i), base.getY(i), base.getZ(i)));
+			box.expandByPoint(delta);
+		}
+		return box;
+	});
+}
+/** Pose-aware near/far, without rescanning vertices every frame for standard skinning. */
+var AnimatedDepthBounds = class {
+	world = new THREE.Box3();
+	sources = /* @__PURE__ */ new WeakMap();
+	savedCulling = /* @__PURE__ */ new Map();
+	part = new THREE.Box3();
+	prefix = new THREE.Matrix4();
+	transform = new THREE.Matrix4();
+	point = new THREE.Vector3();
+	deltaMin = new THREE.Vector3();
+	deltaMax = new THREE.Vector3();
+	update(root) {
+		this.world.makeEmpty();
+		root.updateMatrixWorld(true);
+		root.traverseVisible((object) => {
+			if (!isMesh(object)) return;
+			let source = this.sources.get(object);
+			if (!source) {
+				source = {
+					mesh: object,
+					skin: isSkinned(object) ? collectInfluence(object) : void 0
+				};
+				this.sources.set(object, source);
+				if (isSkinned(object) || object.morphTargetInfluences?.length) {
+					this.savedCulling.set(object, object.frustumCulled);
+					object.frustumCulled = false;
+				}
+			}
+			this.include(source);
+		});
+		return this.world;
+	}
+	include({ mesh, skin }) {
+		const morphing = mesh.morphTargetInfluences?.some((weight) => weight !== 0);
+		if (skin) {
+			this.deltaMin.set(0, 0, 0);
+			this.deltaMax.set(0, 0, 0);
+			for (const [i, delta] of skin.deltas.entries()) {
+				const weight = mesh.morphTargetInfluences?.[i] ?? 0;
+				if (!weight || delta.isEmpty()) continue;
+				this.deltaMin.addScaledVector(weight < 0 ? delta.max : delta.min, weight);
+				this.deltaMax.addScaledVector(weight < 0 ? delta.min : delta.max, weight);
+			}
+			const { bindMatrix, bindMatrixInverse, skeleton } = skin.mesh;
+			this.prefix.multiplyMatrices(mesh.matrixWorld, bindMatrixInverse);
+			for (const [i, box] of skin.influence.entries()) {
+				if (box.isEmpty()) continue;
+				this.transform.copy(this.prefix).multiply(skeleton.bones[i].matrixWorld).multiply(skeleton.boneInverses[i]).multiply(bindMatrix);
+				this.part.copy(box);
+				this.part.min.add(this.deltaMin);
+				this.part.max.add(this.deltaMax);
+				this.world.union(this.part.applyMatrix4(this.transform));
+			}
+			return;
+		}
+		if (isSkinned(mesh) || morphing) {
+			const count = mesh.geometry.getAttribute("position")?.count ?? 0;
+			for (let i = 0; i < count; i++) {
+				mesh.getVertexPosition(i, this.point);
+				this.world.expandByPoint(this.point.applyMatrix4(mesh.matrixWorld));
+			}
+			return;
+		}
+		if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+		if (mesh.geometry.boundingBox) this.world.union(this.part.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld));
+	}
+	dispose() {
+		for (const [mesh, value] of this.savedCulling) mesh.frustumCulled = value;
+		this.savedCulling.clear();
+	}
+};
+//#endregion
 //#region src/interaction/navigation/navigationInput.ts
 /** @entry Convert screen gestures into navigation intents. The host owns the camera and render scheduling. */
 function bindNavigationInput(canvas, input, signal) {
@@ -2027,6 +2150,23 @@ var ViewDepthBounds = class {
 		this.setSides(camera.projectionMatrix);
 		for (const box of bounds) this.includeBox(box, camera);
 	}
+	/** Fit depth planes without changing camera pose or magnification. */
+	apply(camera, bounds) {
+		this.update(camera, bounds);
+		const { near: visibleNear, far: visibleFar } = this;
+		if (visibleFar <= 0) return;
+		const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * .01, visibleFar * 1e-5, 1e-7);
+		const far = visibleFar + margin;
+		const orthographic = "isOrthographicCamera" in camera && camera.isOrthographicCamera;
+		const floor = orthographic ? 0 : Math.min(.001, far * 1e-6);
+		const front = Math.max(0, visibleNear);
+		const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * .025), front * .05);
+		const near = Math.max(floor, front - frontPadding);
+		if (camera.near === near && camera.far === far) return;
+		camera.near = near;
+		camera.far = far;
+		camera.updateProjectionMatrix();
+	}
 	setSides(projection) {
 		const p = projection.elements;
 		for (const [i, plane] of this.sides.entries()) {
@@ -2053,7 +2193,7 @@ var ViewDepthBounds = class {
 		if (entirelyInside) this.includeDepth(this.corners, this.corners.length);
 		else for (const face of BOX_FACES) this.includeFace(face);
 		if (this.boxFar <= 0) return;
-		if (camera instanceof THREE.PerspectiveCamera && box.containsPoint(this.eye)) this.boxNear = 0;
+		if ("isPerspectiveCamera" in camera && camera.isPerspectiveCamera && box.containsPoint(this.eye)) this.boxNear = 0;
 		this.near = Math.min(this.near, this.boxNear);
 		this.far = Math.max(this.far, this.boxFar);
 	}
@@ -2731,21 +2871,7 @@ var CameraNavigation = class {
 	}
 	/** @entry Fit depth to model bounds clipped to the current viewport. */
 	updateDepthRange(bounds) {
-		const camera = this.camera;
-		this.viewDepth.update(camera, bounds);
-		const { near: visibleNear, far: visibleFar } = this.viewDepth;
-		if (visibleFar <= 0) return;
-		const margin = Math.max((visibleFar - Math.max(0, visibleNear)) * .01, visibleFar * 1e-5, 1e-7);
-		const far = visibleFar + margin;
-		const orthographic = isOrthographic(camera);
-		const floor = orthographic ? 0 : Math.min(.001, far * 1e-6);
-		const front = Math.max(0, visibleNear);
-		const frontPadding = orthographic ? margin : Math.min(Math.max(margin, front * .025), front * .05);
-		const near = Math.max(floor, front - frontPadding);
-		if (camera.near === near && camera.far === far) return;
-		camera.near = near;
-		camera.far = far;
-		camera.updateProjectionMatrix();
+		this.viewDepth.apply(this.camera, bounds);
 	}
 	/** A sphere containing everything worth framing; the fallback matches the empty scene's grid. */
 	viewRadius() {
@@ -4667,6 +4793,7 @@ var Stage = class {
 	canvas;
 	grid;
 	depthBounds = [];
+	animatedDepth = /* @__PURE__ */ new Map();
 	gridBounds = new THREE.Box3();
 	/** Reflections: without these, glass and bare metal have nothing to mirror. */
 	environment = createStudioEnvironment();
@@ -4820,6 +4947,7 @@ var Stage = class {
 			explodeTransition: null
 		};
 		this.clippingGroup.add(handle.root);
+		if (parsed.format === "gltf" || hasPoseMeshes(parsed.root)) this.animatedDepth.set(id, new AnimatedDepthBounds());
 		this.recomputeBounds(handle);
 		handle.parts = collectParts$1(handle.root, handle.box);
 		handle.hasCadEdges = handle.parts.some(({ mesh }) => cadFaceSpans(mesh.geometry) !== null);
@@ -4922,6 +5050,8 @@ var Stage = class {
 		handle.edgeBuild?.abort.abort();
 		this.cancelExplodeLayout(handle);
 		this.viewport.remove(handle);
+		this.animatedDepth.get(handleId)?.dispose();
+		this.animatedDepth.delete(handleId);
 		this.clippingGroup.remove(handle.root);
 		disposeAppearance(handle.appearance);
 		disposeObject(handle.root);
@@ -5738,6 +5868,10 @@ var Stage = class {
 	invalidate() {
 		this.frameLoop.invalidate();
 	}
+	/** @entry Render after an external animation mixer, pose, or transform has changed a model. */
+	requestRender() {
+		this.invalidate();
+	}
 	captureNextFrame() {
 		return this.frameLoop.captureNextFrame();
 	}
@@ -5749,7 +5883,11 @@ var Stage = class {
 	}
 	syncDepthRange() {
 		this.depthBounds.length = 0;
-		for (const model of this.models) if (model.root.visible) this.depthBounds.push(model.box);
+		for (const model of this.models) {
+			if (!model.root.visible) continue;
+			const pose = this.animatedDepth.get(model.id);
+			this.depthBounds.push(pose ? pose.update(model.root) : model.box);
+		}
 		if (this.grid.visible && this.grid.geometry.boundingBox) this.depthBounds.push(this.gridBounds.copy(this.grid.geometry.boundingBox).translate(this.grid.position));
 		this.navigation.updateDepthRange(this.depthBounds);
 	}
@@ -5787,6 +5925,8 @@ var Stage = class {
 	dispose() {
 		this.gestures.abort();
 		this.frameLoop.dispose();
+		for (const bounds of this.animatedDepth.values()) bounds.dispose();
+		this.animatedDepth.clear();
 		this.viewport.dispose();
 		this.sectionDisplay.dispose();
 		this.onRender = null;
@@ -5860,6 +6000,1081 @@ async function createModelViewer(canvas, options = {}) {
 	};
 }
 //#endregion
-export { ACCEPTED_EXTENSIONS, CAD_QUALITY_PRESETS, WebGPUUnavailableError, configureCadAssets, createModelViewer, detectFormat, parseFiles, parseModel, probePressure, readSurfaceData };
+//#region src/viewer/printability/geometry.ts
+function triangleCountOf(mesh) {
+	const index = mesh.index;
+	if (index !== void 0 && index !== null) return Math.floor(index.length / 3);
+	return Math.floor(mesh.positions.length / 9);
+}
+function vertexOffset$2(mesh, triangle, corner) {
+	const index = mesh.index;
+	const slot = triangle * 3 + corner;
+	return (index !== void 0 && index !== null ? index[slot] : slot) * 3;
+}
+function emptyBounds() {
+	const zero = {
+		x: 0,
+		y: 0,
+		z: 0
+	};
+	return {
+		min: zero,
+		max: zero,
+		size: zero,
+		center: zero
+	};
+}
+/** @entry Compute bounds, face normals/areas, surface area and the divergence-theorem volume. */
+function computeTriangleGeometry(mesh) {
+	const p = mesh.positions;
+	const triangleCount = triangleCountOf(mesh);
+	const normals = new Float32Array(triangleCount * 3);
+	const areas = new Float32Array(triangleCount);
+	let minX = Infinity;
+	let minY = Infinity;
+	let minZ = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	let maxZ = -Infinity;
+	let surfaceArea = 0;
+	let signedVolume = 0;
+	let degenerateTriangles = 0;
+	for (let t = 0; t < triangleCount; t++) {
+		const a = vertexOffset$2(mesh, t, 0);
+		const b = vertexOffset$2(mesh, t, 1);
+		const c = vertexOffset$2(mesh, t, 2);
+		const ax = p[a];
+		const ay = p[a + 1];
+		const az = p[a + 2];
+		const bx = p[b];
+		const by = p[b + 1];
+		const bz = p[b + 2];
+		const cx = p[c];
+		const cy = p[c + 1];
+		const cz = p[c + 2];
+		minX = Math.min(minX, ax, bx, cx);
+		minY = Math.min(minY, ay, by, cy);
+		minZ = Math.min(minZ, az, bz, cz);
+		maxX = Math.max(maxX, ax, bx, cx);
+		maxY = Math.max(maxY, ay, by, cy);
+		maxZ = Math.max(maxZ, az, bz, cz);
+		const abx = bx - ax;
+		const aby = by - ay;
+		const abz = bz - az;
+		const acx = cx - ax;
+		const acy = cy - ay;
+		const acz = cz - az;
+		const nx = aby * acz - abz * acy;
+		const ny = abz * acx - abx * acz;
+		const nz = abx * acy - aby * acx;
+		const length = Math.hypot(nx, ny, nz);
+		areas[t] = length / 2;
+		surfaceArea += areas[t];
+		if (length < 1e-12) degenerateTriangles++;
+		else {
+			normals[t * 3] = nx / length;
+			normals[t * 3 + 1] = ny / length;
+			normals[t * 3 + 2] = nz / length;
+		}
+		signedVolume += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+	}
+	if (triangleCount === 0) return {
+		triangleCount,
+		normals,
+		areas,
+		bounds: emptyBounds(),
+		signedVolume: 0,
+		surfaceArea: 0,
+		degenerateTriangles: 0
+	};
+	return {
+		triangleCount,
+		normals,
+		areas,
+		bounds: {
+			min: {
+				x: minX,
+				y: minY,
+				z: minZ
+			},
+			max: {
+				x: maxX,
+				y: maxY,
+				z: maxZ
+			},
+			size: {
+				x: maxX - minX,
+				y: maxY - minY,
+				z: maxZ - minZ
+			},
+			center: {
+				x: (minX + maxX) / 2,
+				y: (minY + maxY) / 2,
+				z: (minZ + maxZ) / 2
+			}
+		},
+		signedVolume,
+		surfaceArea,
+		degenerateTriangles
+	};
+}
+/**
+* Welds vertices by 1e-4 quantization and counts edge usage.
+* One use means a boundary edge; more than two means non-manifold.
+*/
+function checkMeshHealth(mesh, degenerateTriangles) {
+	const p = mesh.positions;
+	const triangleCount = triangleCountOf(mesh);
+	const vertices = /* @__PURE__ */ new Map();
+	const edges = /* @__PURE__ */ new Map();
+	let nextVertexId = 0;
+	const idAt = (offset) => {
+		const key = `${Math.round(p[offset] / 1e-4)},${Math.round(p[offset + 1] / 1e-4)},${Math.round(p[offset + 2] / 1e-4)}`;
+		const known = vertices.get(key);
+		if (known !== void 0) return known;
+		const id = nextVertexId++;
+		vertices.set(key, id);
+		return id;
+	};
+	for (let t = 0; t < triangleCount; t++) {
+		const ids = [
+			idAt(vertexOffset$2(mesh, t, 0)),
+			idAt(vertexOffset$2(mesh, t, 1)),
+			idAt(vertexOffset$2(mesh, t, 2))
+		];
+		for (let corner = 0; corner < 3; corner++) {
+			const u = ids[corner];
+			const v = ids[(corner + 1) % 3];
+			if (u === v) continue;
+			const key = Math.min(u, v) * 10000019 + Math.max(u, v);
+			edges.set(key, (edges.get(key) ?? 0) + 1);
+		}
+	}
+	let boundaryEdges = 0;
+	let nonManifoldEdges = 0;
+	for (const count of edges.values()) if (count === 1) boundaryEdges++;
+	else if (count > 2) nonManifoldEdges++;
+	return {
+		weldedVertices: nextVertexId,
+		boundaryEdges,
+		nonManifoldEdges,
+		degenerateTriangles,
+		isClosed: boundaryEdges === 0 && nonManifoldEdges === 0,
+		isManifold: nonManifoldEdges === 0
+	};
+}
+//#endregion
+//#region src/viewer/printability/params.ts
+var PRINTABILITY_VERSION = "1.0.0";
+var DEFAULT_PRINTABILITY_PARAMS = {
+	nozzleMm: .4,
+	layerHeightMm: .2,
+	material: "PLA",
+	infill: .15,
+	voxelSizeMm: 1,
+	overhangAngleDeg: 45
+};
+var PRINTABILITY_MATERIALS = {
+	PLA: {
+		id: "PLA",
+		label: "PLA",
+		densityGPerCm3: 1.24
+	},
+	PETG: {
+		id: "PETG",
+		label: "PETG",
+		densityGPerCm3: 1.27
+	},
+	ABS: {
+		id: "ABS",
+		label: "ABS",
+		densityGPerCm3: 1.04
+	}
+};
+/** Bambu Lab P1S, the printer the original preflight tool targeted. */
+var DEFAULT_PRINTER = {
+	name: "Bambu Lab P1S",
+	buildVolumeMm: {
+		x: 256,
+		y: 256,
+		z: 256
+	}
+};
+function clampNumber(value, min, max, fallback) {
+	if (value === void 0 || !Number.isFinite(value)) return fallback;
+	return Math.min(max, Math.max(min, value));
+}
+function isPrintabilityMaterial(value) {
+	return value === "PLA" || value === "PETG" || value === "ABS";
+}
+/** @entry Validate user-entered parameters; every field is clamped into a printable range. */
+function normalizePrintabilityParams(input = {}) {
+	return {
+		nozzleMm: clampNumber(input.nozzleMm, .1, 2, DEFAULT_PRINTABILITY_PARAMS.nozzleMm),
+		layerHeightMm: clampNumber(input.layerHeightMm, .05, 1.2, DEFAULT_PRINTABILITY_PARAMS.layerHeightMm),
+		material: isPrintabilityMaterial(input.material) ? input.material : DEFAULT_PRINTABILITY_PARAMS.material,
+		infill: clampNumber(input.infill, 0, 1, DEFAULT_PRINTABILITY_PARAMS.infill),
+		voxelSizeMm: clampNumber(input.voxelSizeMm, .2, 5, DEFAULT_PRINTABILITY_PARAMS.voxelSizeMm),
+		overhangAngleDeg: clampNumber(input.overhangAngleDeg, 1, 89, DEFAULT_PRINTABILITY_PARAMS.overhangAngleDeg)
+	};
+}
+//#endregion
+//#region src/viewer/printability/voxel.ts
+var MAX_CELLS = 45e5;
+var MAX_DIM = 180;
+var INF = 0x56bc75e2d63100000;
+function cellIndexAt(x, y, z, grid) {
+	const i = Math.floor((x - grid.origin.x) / grid.voxel);
+	const j = Math.floor((y - grid.origin.y) / grid.voxel);
+	const k = Math.floor((z - grid.origin.z) / grid.voxel);
+	if (i < 0 || j < 0 || k < 0 || i >= grid.nx || j >= grid.ny || k >= grid.nz) return -1;
+	return k * grid.nx * grid.ny + j * grid.nx + i;
+}
+function vertexOffset$1(mesh, triangle, corner) {
+	const slot = triangle * 3 + corner;
+	const index = mesh.index;
+	return (index !== void 0 && index !== null ? index[slot] : slot) * 3;
+}
+function clampIndex(value, size) {
+	return Math.min(size - 1, Math.max(0, value));
+}
+function resolveGrid(bounds, requested) {
+	let voxel = requested;
+	let nx = 1;
+	let ny = 1;
+	let nz = 1;
+	for (let guard = 0; guard < 24; guard++) {
+		nx = Math.max(1, Math.ceil((bounds.size.x + voxel * 3) / voxel));
+		ny = Math.max(1, Math.ceil((bounds.size.y + voxel * 3) / voxel));
+		nz = Math.max(1, Math.ceil((bounds.size.z + voxel * 3) / voxel));
+		if (nx <= MAX_DIM && ny <= MAX_DIM && nz <= MAX_DIM && nx * ny * nz <= MAX_CELLS) break;
+		voxel *= 1.12;
+	}
+	const origin = {
+		x: bounds.center.x - nx * voxel / 2,
+		y: bounds.center.y - ny * voxel / 2,
+		z: bounds.center.z - nz * voxel / 2
+	};
+	return {
+		nx,
+		ny,
+		nz,
+		voxel,
+		origin
+	};
+}
+function resultForEmptyGrid(requested, grid, resolutionLimited, note) {
+	return {
+		requestedVoxelSizeMm: requested,
+		effectiveVoxelSizeMm: grid.voxel,
+		grid: [
+			grid.nx,
+			grid.ny,
+			grid.nz
+		],
+		solidCells: 0,
+		minThicknessMm: null,
+		position: null,
+		resolutionLimited,
+		atResolutionFloor: false,
+		note
+	};
+}
+/**
+* @entry Estimate minimum wall thickness from a surface voxelization, ray-parity solid fill,
+* an exact 3D Euclidean distance field and inward normal rays. Returns model-unit millimetres.
+*
+* The voxel grid is coarsened automatically when the requested size would exceed the cell cap.
+* Cancellation belongs to the caller: a web worker is terminated, the pure API is not interruptible.
+*/
+function estimatePrintabilityThickness(mesh, bounds, requestedVoxelSizeMm, onPhase) {
+	const requested = Math.min(Math.max(requestedVoxelSizeMm, .2), 5);
+	const grid = resolveGrid(bounds, requested);
+	const resolutionLimited = grid.voxel > requested * 1.001;
+	const cellCount = grid.nx * grid.ny * grid.nz;
+	const occupied = new Uint8Array(cellCount);
+	if (triangleCountOf(mesh) === 0) return resultForEmptyGrid(requested, grid, resolutionLimited, "空网格，无法估计壁厚");
+	onPhase?.({
+		phase: "voxelize",
+		ratio: 0,
+		label: "体素化表面…"
+	});
+	rasterizeSurface(mesh, grid, occupied);
+	onPhase?.({
+		phase: "voxelize",
+		ratio: .6,
+		label: "填充实体内部…"
+	});
+	const parityCovered = fillByParity(mesh, grid, occupied);
+	onPhase?.({
+		phase: "voxelize",
+		ratio: 1,
+		label: "体素化完成"
+	});
+	let solidCells = 0;
+	for (let cell = 0; cell < cellCount; cell++) if (occupied[cell] !== 0) solidCells++;
+	if (solidCells === 0) return resultForEmptyGrid(requested, grid, resolutionLimited, "模型在体素分辨率下没有占用单元，可能过薄或网格未闭合");
+	onPhase?.({
+		phase: "distance",
+		ratio: null,
+		label: "计算欧氏距离场…"
+	});
+	const field = new Float64Array(cellCount);
+	for (let cell = 0; cell < cellCount; cell++) field[cell] = occupied[cell] !== 0 ? INF : 0;
+	edt3d(field, grid.nx, grid.ny, grid.nz);
+	onPhase?.({
+		phase: "thickness",
+		ratio: null,
+		label: "沿法线采样壁厚…"
+	});
+	const sampled = sampleThicknessRays(mesh, bounds, grid, field, occupied);
+	if (sampled === null) return resultForEmptyGrid(requested, grid, resolutionLimited, "未找到可用的法线射线采样，网格可能过薄、朝向不一致或拓扑开放");
+	const atResolutionFloor = sampled.minThicknessMm <= grid.voxel * 1.2 + 1e-6;
+	const notes = [`体素 ${grid.voxel.toFixed(2)}mm + 欧氏距离场 + 面法线射线局部厚度；量化误差约 ±${grid.voxel.toFixed(2)}mm`, "封闭内腔按空腔处理；仅适合闭合网格，开放壳体的壁厚仅供参考"];
+	if (resolutionLimited) notes.push(`为控制耗时，体素已从 ${requested.toFixed(2)}mm 自动放大到 ${grid.voxel.toFixed(2)}mm`);
+	if (!parityCovered) notes.push("射线填充跳过（投影单元过多），壁厚基于表面体素估计，精度下降");
+	if (atResolutionFloor) notes.push("最薄处已达体素分辨率下限，真实厚度可能更薄");
+	return {
+		requestedVoxelSizeMm: requested,
+		effectiveVoxelSizeMm: grid.voxel,
+		grid: [
+			grid.nx,
+			grid.ny,
+			grid.nz
+		],
+		solidCells,
+		minThicknessMm: sampled.minThicknessMm,
+		position: sampled.position,
+		resolutionLimited,
+		atResolutionFloor,
+		note: notes.join("；")
+	};
+}
+/** Marks only the solid side of the surface; air-side cells must stay empty. */
+function rasterizeSurface(mesh, grid, occupied) {
+	const { nx, ny, nz, voxel, origin } = grid;
+	const p = mesh.positions;
+	const threshold = voxel * .87;
+	const insideTolerance = voxel * .05;
+	for (let t = 0; t < triangleCountOf(mesh); t++) {
+		const a = vertexOffset$1(mesh, t, 0);
+		const b = vertexOffset$1(mesh, t, 1);
+		const c = vertexOffset$1(mesh, t, 2);
+		const ax = p[a];
+		const ay = p[a + 1];
+		const az = p[a + 2];
+		const bx = p[b];
+		const by = p[b + 1];
+		const bz = p[b + 2];
+		const cx = p[c];
+		const cy = p[c + 1];
+		const cz = p[c + 2];
+		const abx = bx - ax;
+		const aby = by - ay;
+		const abz = bz - az;
+		const acx = cx - ax;
+		const acy = cy - ay;
+		const acz = cz - az;
+		let nx3 = aby * acz - abz * acy;
+		let ny3 = abz * acx - abx * acz;
+		let nz3 = abx * acy - aby * acx;
+		const length = Math.hypot(nx3, ny3, nz3);
+		if (length < 1e-12) continue;
+		nx3 /= length;
+		ny3 /= length;
+		nz3 /= length;
+		const i0 = clampIndex(Math.floor((Math.min(ax, bx, cx) - threshold - origin.x) / voxel), nx);
+		const i1 = clampIndex(Math.ceil((Math.max(ax, bx, cx) + threshold - origin.x) / voxel), nx);
+		const j0 = clampIndex(Math.floor((Math.min(ay, by, cy) - threshold - origin.y) / voxel), ny);
+		const j1 = clampIndex(Math.ceil((Math.max(ay, by, cy) + threshold - origin.y) / voxel), ny);
+		const k0 = clampIndex(Math.floor((Math.min(az, bz, cz) - threshold - origin.z) / voxel), nz);
+		const k1 = clampIndex(Math.ceil((Math.max(az, bz, cz) + threshold - origin.z) / voxel), nz);
+		for (let k = k0; k <= k1; k++) {
+			const pz = origin.z + (k + .5) * voxel;
+			for (let j = j0; j <= j1; j++) {
+				const py = origin.y + (j + .5) * voxel;
+				let index = k * nx * ny + j * nx + i0;
+				for (let i = i0; i <= i1; i++, index++) {
+					const px = origin.x + (i + .5) * voxel;
+					if ((px - ax) * nx3 + (py - ay) * ny3 + (pz - az) * nz3 > insideTolerance) continue;
+					if (pointDistanceSq(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) <= threshold * threshold) occupied[index] = 1;
+				}
+			}
+		}
+	}
+}
+/** Fills the solid interior with ray parity along +X, row by row. */
+function fillByParity(mesh, grid, occupied) {
+	const { ny, nz, voxel, origin } = grid;
+	const p = mesh.positions;
+	const rows = new Array(ny * nz);
+	const projectedLimit = 12e6;
+	let projectedCells = 0;
+	for (let t = 0; t < triangleCountOf(mesh); t++) {
+		const a = vertexOffset$1(mesh, t, 0);
+		const b = vertexOffset$1(mesh, t, 1);
+		const c = vertexOffset$1(mesh, t, 2);
+		const j0 = clampIndex(Math.floor((Math.min(p[a + 1], p[b + 1], p[c + 1]) - origin.y) / voxel), ny);
+		const j1 = clampIndex(Math.ceil((Math.max(p[a + 1], p[b + 1], p[c + 1]) - origin.y) / voxel), ny);
+		const k0 = clampIndex(Math.floor((Math.min(p[a + 2], p[b + 2], p[c + 2]) - origin.z) / voxel), nz);
+		const k1 = clampIndex(Math.ceil((Math.max(p[a + 2], p[b + 2], p[c + 2]) - origin.z) / voxel), nz);
+		projectedCells += (j1 - j0 + 1) * (k1 - k0 + 1);
+		if (projectedCells > projectedLimit) return false;
+		for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) {
+			const rowIndex = k * ny + j;
+			const row = rows[rowIndex] ?? [];
+			row.push(t);
+			rows[rowIndex] = row;
+		}
+	}
+	const crossings = [];
+	for (let k = 0; k < nz; k++) {
+		const z = origin.z + (k + .5) * voxel;
+		for (let j = 0; j < ny; j++) {
+			const row = rows[k * ny + j];
+			if (row === void 0) continue;
+			const y = origin.y + (j + .5) * voxel;
+			crossings.length = 0;
+			collectRowCrossings(mesh, row, y, z, crossings);
+			fillRowSpan(grid, occupied, k, j, crossings);
+		}
+	}
+	return true;
+}
+function collectRowCrossings(mesh, row, y, z, out) {
+	const p = mesh.positions;
+	for (const t of row) {
+		const a = vertexOffset$1(mesh, t, 0);
+		const b = vertexOffset$1(mesh, t, 1);
+		const c = vertexOffset$1(mesh, t, 2);
+		const x1 = p[a];
+		const y1 = p[a + 1];
+		const z1 = p[a + 2];
+		const x2 = p[b];
+		const y2 = p[b + 1];
+		const z2 = p[b + 2];
+		const x3 = p[c];
+		const y3 = p[c + 1];
+		const z3 = p[c + 2];
+		const denom = (z2 - z3) * (y1 - y3) + (y3 - y2) * (z1 - z3);
+		if (Math.abs(denom) < 1e-12) continue;
+		const wa = ((z2 - z3) * (y - y3) + (y3 - y2) * (z - z3)) / denom;
+		const wb = ((z3 - z1) * (y - y3) + (y1 - y3) * (z - z3)) / denom;
+		const wc = 1 - wa - wb;
+		if (wa < -1e-9 || wb < -1e-9 || wc < -1e-9) continue;
+		out.push(wa * x1 + wb * x2 + wc * x3);
+	}
+	out.sort((m, n) => m - n);
+	let write = 0;
+	for (let read = 0; read < out.length; read++) if (write === 0 || Math.abs(out[read] - out[write - 1]) > 1e-7) out[write++] = out[read];
+	out.length = write;
+}
+function fillRowSpan(grid, occupied, k, j, crossings) {
+	const strideZ = grid.nx * grid.ny;
+	for (let pair = 0; pair + 1 < crossings.length; pair += 2) {
+		const i0 = Math.max(0, Math.floor((crossings[pair] - grid.origin.x) / grid.voxel) + 1);
+		const i1 = Math.min(grid.nx - 1, Math.ceil((crossings[pair + 1] - grid.origin.x) / grid.voxel) - 1);
+		if (i1 < i0) continue;
+		let index = k * strideZ + j * grid.nx + i0;
+		for (let i = i0; i <= i1; i++, index++) occupied[index] = 1;
+	}
+}
+/** Samples inward face normals with the distance field as a thin-region guard. */
+function sampleThicknessRays(mesh, bounds, grid, field, occupied) {
+	const triangleCount = triangleCountOf(mesh);
+	const maxExtent = Math.max(bounds.size.x, bounds.size.y, bounds.size.z, grid.voxel);
+	const step = grid.voxel * .5;
+	const maxSteps = Math.min(700, Math.ceil(maxExtent * 1.5 / step) + 4);
+	const sampleStride = Math.max(1, Math.ceil(triangleCount / 5e4));
+	let minThicknessMm = Infinity;
+	let position = null;
+	for (let t = 0; t < triangleCount; t += sampleStride) {
+		const ray = inwardRay(mesh, t);
+		if (ray === null) continue;
+		const start = findSolidStart(ray, grid, occupied);
+		if (start === null) continue;
+		const exit = marchToExit(ray, start.offset, start.index, grid, occupied, field, step, maxSteps);
+		if (exit === null) continue;
+		const thickness = thicknessFromRay(start.offset, exit.distance, exit.maxDistanceSquared, grid.voxel);
+		if (thickness < minThicknessMm) {
+			minThicknessMm = thickness;
+			position = {
+				x: ray.x + ray.dx * (thickness / 2),
+				y: ray.y + ray.dy * (thickness / 2),
+				z: ray.z + ray.dz * (thickness / 2)
+			};
+		}
+	}
+	return Number.isFinite(minThicknessMm) && position !== null ? {
+		minThicknessMm,
+		position
+	} : null;
+}
+function inwardRay(mesh, triangle) {
+	const p = mesh.positions;
+	const a = vertexOffset$1(mesh, triangle, 0);
+	const b = vertexOffset$1(mesh, triangle, 1);
+	const c = vertexOffset$1(mesh, triangle, 2);
+	const abx = p[b] - p[a];
+	const aby = p[b + 1] - p[a + 1];
+	const abz = p[b + 2] - p[a + 2];
+	const acx = p[c] - p[a];
+	const acy = p[c + 1] - p[a + 1];
+	const acz = p[c + 2] - p[a + 2];
+	let nx = aby * acz - abz * acy;
+	let ny = abz * acx - abx * acz;
+	let nz = abx * acy - aby * acx;
+	const length = Math.hypot(nx, ny, nz);
+	if (length < 1e-12) return null;
+	nx /= length;
+	ny /= length;
+	nz /= length;
+	return {
+		x: (p[a] + p[b] + p[c]) / 3,
+		y: (p[a + 1] + p[b + 1] + p[c + 1]) / 3,
+		z: (p[a + 2] + p[b + 2] + p[c + 2]) / 3,
+		dx: -nx,
+		dy: -ny,
+		dz: -nz
+	};
+}
+function findSolidStart(ray, grid, occupied) {
+	for (const offset of [
+		.5 * grid.voxel,
+		grid.voxel,
+		1.5 * grid.voxel,
+		2 * grid.voxel
+	]) {
+		const index = cellIndexAt(ray.x + ray.dx * offset, ray.y + ray.dy * offset, ray.z + ray.dz * offset, grid);
+		if (index >= 0 && occupied[index] !== 0) return {
+			offset,
+			index
+		};
+	}
+	return null;
+}
+function marchToExit(ray, startOffset, startIndex, grid, occupied, field, step, maxSteps) {
+	let traveled = 0;
+	let maxDistanceSquared = field[startIndex];
+	for (let s = 0; s < maxSteps; s++) {
+		traveled += step;
+		const offset = startOffset + traveled;
+		const index = cellIndexAt(ray.x + ray.dx * offset, ray.y + ray.dy * offset, ray.z + ray.dz * offset, grid);
+		if (index < 0 || occupied[index] === 0) return {
+			distance: traveled,
+			maxDistanceSquared
+		};
+		maxDistanceSquared = Math.max(maxDistanceSquared, field[index]);
+	}
+	return null;
+}
+function thicknessFromRay(startOffset, traveled, maxDistanceSquared, voxel) {
+	const rayThickness = Math.max(voxel * .5, startOffset + traveled - voxel * .25);
+	const fieldThickness = Math.max(voxel * .5, 2 * Math.sqrt(maxDistanceSquared) * voxel);
+	return rayThickness <= voxel * 3 ? Math.min(rayThickness, fieldThickness) : rayThickness;
+}
+function edt3d(field, nx, ny, nz) {
+	const maxN = Math.max(nx, ny, nz);
+	const source = new Float64Array(maxN);
+	const result = new Float64Array(maxN);
+	const parabola = new Int32Array(maxN);
+	const boundary = new Float64Array(maxN + 1);
+	const strideZ = nx * ny;
+	for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
+		const base = z * strideZ + y * nx;
+		for (let x = 0; x < nx; x++) source[x] = field[base + x];
+		edt1d(source, nx, result, parabola, boundary);
+		for (let x = 0; x < nx; x++) field[base + x] = result[x];
+	}
+	for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+		const base = z * strideZ + x;
+		for (let y = 0; y < ny; y++) source[y] = field[base + y * nx];
+		edt1d(source, ny, result, parabola, boundary);
+		for (let y = 0; y < ny; y++) field[base + y * nx] = result[y];
+	}
+	for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+		const base = y * nx + x;
+		for (let z = 0; z < nz; z++) source[z] = field[base + z * strideZ];
+		edt1d(source, nz, result, parabola, boundary);
+		for (let z = 0; z < nz; z++) field[base + z * strideZ] = result[z];
+	}
+}
+/** Felzenszwalb & Huttenlocher 1D squared distance transform. */
+function edt1d(f, n, d, v, z) {
+	if (n <= 0) return;
+	let k = 0;
+	v[0] = 0;
+	z[0] = -0x56bc75e2d63100000;
+	z[1] = INF;
+	for (let q = 1; q < n; q++) {
+		let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+		while (s <= z[k]) {
+			k--;
+			s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+		}
+		k++;
+		v[k] = q;
+		z[k] = s;
+		z[k + 1] = INF;
+	}
+	k = 0;
+	for (let q = 0; q < n; q++) {
+		while (z[k + 1] < q) k++;
+		const delta = q - v[k];
+		d[q] = delta * delta + f[v[k]];
+	}
+}
+function pointDistanceSq(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) {
+	const abx = bx - ax;
+	const aby = by - ay;
+	const abz = bz - az;
+	const acx = cx - ax;
+	const acy = cy - ay;
+	const acz = cz - az;
+	const apx = px - ax;
+	const apy = py - ay;
+	const apz = pz - az;
+	const d1 = abx * apx + aby * apy + abz * apz;
+	const d2 = acx * apx + acy * apy + acz * apz;
+	if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;
+	const bpx = px - bx;
+	const bpy = py - by;
+	const bpz = pz - bz;
+	const d3 = abx * bpx + aby * bpy + abz * bpz;
+	const d4 = acx * bpx + acy * bpy + acz * bpz;
+	if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;
+	const vc = d1 * d4 - d3 * d2;
+	if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+		const w = d1 / (d1 - d3);
+		return (px - (ax + w * abx)) ** 2 + (py - (ay + w * aby)) ** 2 + (pz - (az + w * abz)) ** 2;
+	}
+	const cpx = px - cx;
+	const cpy = py - cy;
+	const cpz = pz - cz;
+	const d5 = abx * cpx + aby * cpy + abz * cpz;
+	const d6 = acx * cpx + acy * cpy + acz * cpz;
+	if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;
+	const vb = d5 * d2 - d1 * d6;
+	if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+		const w = d2 / (d2 - d6);
+		return (px - (ax + w * acx)) ** 2 + (py - (ay + w * acy)) ** 2 + (pz - (az + w * acz)) ** 2;
+	}
+	const va = d3 * d6 - d5 * d4;
+	if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+		const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+		return (px - (bx + w * (cx - bx))) ** 2 + (py - (by + w * (cy - by))) ** 2 + (pz - (bz + w * (cz - bz))) ** 2;
+	}
+	const denom = 1 / (va + vb + vc);
+	const w1 = vb * denom;
+	const w2 = vc * denom;
+	return (px - (ax + abx * w1 + acx * w2)) ** 2 + (py - (ay + aby * w1 + acy * w2)) ** 2 + (pz - (az + abz * w1 + acz * w2)) ** 2;
+}
+//#endregion
+//#region src/viewer/printability/orientation.ts
+var ORIENTATION_DIRECTIONS = [
+	{
+		id: "up",
+		label: "+Z（默认）",
+		up: {
+			x: 0,
+			y: 0,
+			z: 1
+		},
+		axis: "z"
+	},
+	{
+		id: "down",
+		label: "−Z（翻转）",
+		up: {
+			x: 0,
+			y: 0,
+			z: -1
+		},
+		axis: "z"
+	},
+	{
+		id: "x+",
+		label: "+X",
+		up: {
+			x: 1,
+			y: 0,
+			z: 0
+		},
+		axis: "x"
+	},
+	{
+		id: "x-",
+		label: "−X",
+		up: {
+			x: -1,
+			y: 0,
+			z: 0
+		},
+		axis: "x"
+	},
+	{
+		id: "y+",
+		label: "+Y",
+		up: {
+			x: 0,
+			y: 1,
+			z: 0
+		},
+		axis: "y"
+	},
+	{
+		id: "y-",
+		label: "−Y",
+		up: {
+			x: 0,
+			y: -1,
+			z: 0
+		},
+		axis: "y"
+	}
+];
+function vertexOffset(mesh, triangle, corner) {
+	const slot = triangle * 3 + corner;
+	const index = mesh.index;
+	return (index !== void 0 && index !== null ? index[slot] : slot) * 3;
+}
+function projectedMinimum(up, bounds) {
+	const xs = [bounds.min.x, bounds.max.x];
+	const ys = [bounds.min.y, bounds.max.y];
+	const zs = [bounds.min.z, bounds.max.z];
+	let minimum = Infinity;
+	for (const x of xs) for (const y of ys) for (const z of zs) minimum = Math.min(minimum, x * up.x + y * up.y + z * up.z);
+	return minimum;
+}
+/** @entry Area below the overhang threshold for one print direction, split into bed contact. */
+function overhangForDirection(mesh, geometry, up, thresholdDeg) {
+	const positions = mesh.positions;
+	const threshold = Math.cos(thresholdDeg * Math.PI / 180);
+	const floor = projectedMinimum(up, geometry.bounds) + .05;
+	let overhangAreaMm2 = 0;
+	let bedContactAreaMm2 = 0;
+	for (let t = 0; t < geometry.triangleCount; t++) {
+		if (geometry.normals[t * 3] * up.x + geometry.normals[t * 3 + 1] * up.y + geometry.normals[t * 3 + 2] * up.z >= -threshold) continue;
+		const a = vertexOffset(mesh, t, 0);
+		const b = vertexOffset(mesh, t, 1);
+		const c = vertexOffset(mesh, t, 2);
+		const h0 = positions[a] * up.x + positions[a + 1] * up.y + positions[a + 2] * up.z;
+		const h1 = positions[b] * up.x + positions[b + 1] * up.y + positions[b + 2] * up.z;
+		const h2 = positions[c] * up.x + positions[c + 1] * up.y + positions[c + 2] * up.z;
+		if (Math.min(h0, h1, h2) <= floor) bedContactAreaMm2 += geometry.areas[t];
+		else overhangAreaMm2 += geometry.areas[t];
+	}
+	return {
+		overhangAreaMm2,
+		bedContactAreaMm2
+	};
+}
+function footprint(size, axis) {
+	if (axis === "x") return [size.y, size.z];
+	if (axis === "y") return [size.x, size.z];
+	return [size.x, size.y];
+}
+function fitsPrinter(footprintMm, heightMm) {
+	const build = DEFAULT_PRINTER.buildVolumeMm;
+	return heightMm <= build.z + 1e-6 && footprintMm[0] <= build.x + 1e-6 && footprintMm[1] <= build.y + 1e-6;
+}
+/** @entry Score all six axis-aligned print directions. Lower score means less support. */
+function analyzeOrientations(mesh, geometry, params) {
+	const size = geometry.bounds.size;
+	const maxDimension = Math.max(size.x, size.y, size.z, 1e-9);
+	const options = ORIENTATION_DIRECTIONS.map((direction) => {
+		const overhang = overhangForDirection(mesh, geometry, direction.up, params.overhangAngleDeg);
+		const overhangRatio = geometry.surfaceArea > 0 ? overhang.overhangAreaMm2 / geometry.surfaceArea : 0;
+		const heightMm = size[direction.axis];
+		const footprintMm = footprint(size, direction.axis);
+		return {
+			id: direction.id,
+			label: direction.label,
+			up: direction.up,
+			overhangAreaMm2: overhang.overhangAreaMm2,
+			overhangRatio,
+			heightMm,
+			footprintMm,
+			fitsBuildVolume: fitsPrinter(footprintMm, heightMm),
+			score: overhangRatio * 85 + heightMm / maxDimension * 15,
+			recommended: false
+		};
+	});
+	let bestIndex = 0;
+	for (let i = 1; i < options.length; i++) if (options[i].score < options[bestIndex].score - 1e-9) bestIndex = i;
+	const ranked = options.map((option, index) => index === bestIndex ? {
+		...option,
+		recommended: true
+	} : option);
+	const best = ranked[bestIndex];
+	return {
+		recommended: best.id,
+		recommendationLabel: best.label,
+		options: ranked,
+		caveat: "仅比较 6 个轴对齐摆放；未模拟支撑接触、桥接和实际切片路径。评分 = 悬垂占比×85 + 相对高度×15，越低越好。"
+	};
+}
+//#endregion
+//#region src/viewer/printability/estimates.ts
+var ESTIMATE_CAVEAT = "打印时间为粗估：材料体积 ÷ 有效流量 + 层数开销，未计支撑、加减速、回抽与路径优化，仅供量级参考。";
+/** @entry Estimate filament weight and print time from volume, shell area and layer count. */
+function estimatePrint(surfaceAreaMm2, volumeMm3, heightMm, params) {
+	const material = PRINTABILITY_MATERIALS[params.material];
+	const shellThicknessMm = Math.min(2, Math.max(params.nozzleMm * 2.5, params.layerHeightMm * 4, .8));
+	const shellVolumeMm3 = Math.min(volumeMm3, surfaceAreaMm2 * shellThicknessMm);
+	const materialVolumeMm3 = shellVolumeMm3 + Math.max(0, volumeMm3 - shellVolumeMm3) * params.infill;
+	const layerCount = Math.max(1, Math.ceil(heightMm / params.layerHeightMm));
+	const effectiveFlowMm3PerS = 11 * (params.layerHeightMm / .2) * (params.nozzleMm / .4);
+	const printTimeMinutes = materialVolumeMm3 / effectiveFlowMm3PerS / 60 + layerCount * .03 + 1;
+	return {
+		material: params.material,
+		densityGPerCm3: material.densityGPerCm3,
+		infill: params.infill,
+		shellThicknessMm,
+		materialVolumeMm3,
+		weightGrams: materialVolumeMm3 / 1e3 * material.densityGPerCm3,
+		printTimeMinutes,
+		layerCount,
+		effectiveFlowMm3PerS,
+		note: ESTIMATE_CAVEAT
+	};
+}
+//#endregion
+//#region src/viewer/printability/issues.ts
+function formatVec(value) {
+	return value === null ? "—" : `${value.x.toFixed(1)}, ${value.y.toFixed(1)}, ${value.z.toFixed(1)}`;
+}
+function overhangIssue(ratioPercent) {
+	if (ratioPercent > 20) return {
+		code: "overhang",
+		severity: "red",
+		title: "悬垂面积过大",
+		detail: `当前 +Z 朝向中 ${ratioPercent.toFixed(1)}% 的表面积需要支撑。可旋转到推荐方向或调整支撑。`,
+		value: ratioPercent,
+		threshold: 20,
+		unit: "%"
+	};
+	if (ratioPercent > 8) return {
+		code: "overhang",
+		severity: "yellow",
+		title: "存在明显悬垂",
+		detail: `当前 +Z 朝向中 ${ratioPercent.toFixed(1)}% 的表面积需要支撑，建议检查推荐摆放方向。`,
+		value: ratioPercent,
+		threshold: 8,
+		unit: "%"
+	};
+	return null;
+}
+function wallIssue(thickness, params) {
+	const value = thickness.minThicknessMm;
+	if (value === null) return null;
+	const redThreshold = params.nozzleMm * 4;
+	const yellowThreshold = params.nozzleMm * 6;
+	if (value < redThreshold - 1e-9) return {
+		code: "wall-thickness",
+		severity: "red",
+		title: "最小壁厚低于 4 倍喷嘴直径",
+		detail: `最薄处约 ${value.toFixed(2)}mm（< ${redThreshold.toFixed(2)}mm），位置 (${formatVec(thickness.position)})；少于 4 条挤出线，强度与成形稳定性都偏弱。`,
+		value,
+		threshold: redThreshold,
+		unit: "mm"
+	};
+	if (value < yellowThreshold - 1e-9) return {
+		code: "wall-thickness",
+		severity: "yellow",
+		title: "薄壁警告",
+		detail: `最薄处约 ${value.toFixed(2)}mm（< ${yellowThreshold.toFixed(2)}mm），位置 (${formatVec(thickness.position)})。建议增加壁厚或缩小喷嘴。`,
+		value,
+		threshold: yellowThreshold,
+		unit: "mm"
+	};
+	return null;
+}
+/** @entry Turn measured values into graded, user-facing printability issues. */
+function buildIssues(input) {
+	if (input.mesh.positions.length === 0 || input.volumeMm3 <= 1e-9) return [{
+		code: "empty",
+		severity: "red",
+		title: "模型为空或体积为零",
+		detail: "没有可分析的三角面，或网格朝向不一致导致体积相互抵消。"
+	}];
+	const issues = [];
+	const { health, thickness, surfaceAreaMm2, params } = input;
+	if (health.boundaryEdges > 0 || health.nonManifoldEdges > 0) issues.push({
+		code: "mesh-topology",
+		severity: "red",
+		title: "网格非封闭 / 非流形",
+		detail: `边界边 ${health.boundaryEdges} 条，非流形边 ${health.nonManifoldEdges} 条。切片器可能修复，但体积、壁厚和悬垂结果会失真。`,
+		value: health.boundaryEdges + health.nonManifoldEdges,
+		threshold: 0,
+		unit: "edges"
+	});
+	const overhang = overhangIssue(input.overhangAreaMm2 / Math.max(1e-9, surfaceAreaMm2) * 100);
+	if (overhang !== null) issues.push(overhang);
+	const wall = wallIssue(thickness, params);
+	if (wall !== null) issues.push(wall);
+	const featureThreshold = Math.max(1.2, params.nozzleMm * 3);
+	if (input.minFeatureMm < featureThreshold - 1e-9) issues.push({
+		code: "thin-feature",
+		severity: "yellow",
+		title: "整体尺寸接近最小特征",
+		detail: `包围盒最薄维度仅 ${input.minFeatureMm.toFixed(2)}mm，细杆/尖角在切片后可能消失。`,
+		value: input.minFeatureMm,
+		threshold: featureThreshold,
+		unit: "mm"
+	});
+	if (!input.options.some((option) => option.fitsBuildVolume)) issues.push({
+		code: "build-volume",
+		severity: "red",
+		title: "超出打印机构建体积",
+		detail: `所有 6 个轴对齐方向都超过 ${DEFAULT_PRINTER.name} 的 ${DEFAULT_PRINTER.buildVolumeMm.x}×${DEFAULT_PRINTER.buildVolumeMm.y}×${DEFAULT_PRINTER.buildVolumeMm.z}mm。`
+	});
+	else if (!input.recommended.fitsBuildVolume) issues.push({
+		code: "build-volume",
+		severity: "yellow",
+		title: "推荐方向放不下",
+		detail: "推荐方向超出构建体积，但存在其它可放下的方向，请参考摆放对比表。"
+	});
+	return issues;
+}
+function gradeOf(issues) {
+	if (issues.some((issue) => issue.severity === "red")) return "red";
+	if (issues.some((issue) => issue.severity === "yellow")) return "yellow";
+	return "green";
+}
+//#endregion
+//#region src/viewer/printability/analyze.ts
+var DEFAULT_SOURCE = {
+	name: "model",
+	format: "unknown",
+	objectCount: 1,
+	mmPerUnit: null
+};
+/** Validate the mesh at the public boundary; analysis code can then trust the arrays. */
+function validateMesh(input) {
+	if (!(input.positions instanceof Float32Array) || input.positions.length % 3 !== 0) throw new TypeError("printability mesh positions must be an XYZ Float32Array");
+	const index = input.index ?? null;
+	if (index === null) return {
+		positions: input.positions,
+		index: null
+	};
+	if (!(index instanceof Uint32Array) || index.length % 3 !== 0) throw new TypeError("printability mesh index must be a triangle Uint32Array");
+	const vertexCount = input.positions.length / 3;
+	for (let i = 0; i < index.length; i++) if (index[i] >= vertexCount) throw new RangeError(`printability mesh index ${index[i]} is out of range`);
+	return {
+		positions: input.positions,
+		index
+	};
+}
+function minFeatureThreshold(nozzleMm) {
+	return Math.max(1.2, nozzleMm * 3);
+}
+function sortedMinimum(size) {
+	return [
+		size.x,
+		size.y,
+		size.z
+	].sort((a, b) => a - b)[0] ?? 0;
+}
+function buildSuggestions(report, recommended, defaultOption, issues) {
+	const suggestions = [];
+	if (recommended.id !== "up" && recommended.score + 1e-9 < defaultOption.score) suggestions.push(`按推荐方向 ${recommended.label} 摆放：悬垂占比 ${(recommended.overhangRatio * 100).toFixed(1)}%，高度 ${recommended.heightMm.toFixed(1)}mm，综合评分 ${recommended.score.toFixed(1)}（默认 +Z 为 ${defaultOption.score.toFixed(1)}）。`);
+	if (report.thickness.atResolutionFloor) {
+		const finer = Math.max(.2, report.thickness.effectiveVoxelSizeMm / 2);
+		suggestions.push(`当前体素已接近最薄壁厚，建议把体素调到 ≤${finer.toFixed(2)}mm 复测。`);
+	}
+	if (report.source.format === "3mf" && report.source.objectCount > 1) suggestions.push(`3MF 含 ${report.source.objectCount} 个对象，当前按合并后的整体网格分析；多对象单独摆放/支撑判断未拆分。`);
+	if (issues.some((issue) => issue.code === "mesh-topology")) suggestions.push("先在切片器里做一次网格修复，再复测壁厚与悬垂，开放边会让这两项偏乐观。");
+	if (report.units.mmPerUnit === null) suggestions.push("源文件没有声明单位，本报告把文件坐标按毫米处理；若实际不是毫米，请先在场景设置里指定源单位。");
+	return suggestions;
+}
+/**
+* @entry Analyze a merged mesh for FDM printability. Pure and synchronous: the web app runs it
+* in a worker and cancels by terminating that worker; library callers own the call and buffers.
+*/
+function analyzePrintability(input, options = {}) {
+	const mesh = validateMesh(input.mesh);
+	const triangleCount = triangleCountOf(mesh);
+	if (triangleCount === 0) throw new RangeError("printability mesh has no triangles");
+	const params = normalizePrintabilityParams(input.params);
+	const source = {
+		name: input.source?.name ?? DEFAULT_SOURCE.name,
+		format: input.source?.format ?? DEFAULT_SOURCE.format,
+		objectCount: Math.max(1, Math.floor(input.source?.objectCount ?? DEFAULT_SOURCE.objectCount)),
+		mmPerUnit: input.source?.mmPerUnit ?? null
+	};
+	options.onProgress?.({
+		phase: "geometry",
+		ratio: null,
+		label: "计算体积、表面积与悬垂…"
+	});
+	const geometry = computeTriangleGeometry(mesh);
+	const health = checkMeshHealth(mesh, geometry.degenerateTriangles);
+	const currentOverhang = overhangForDirection(mesh, geometry, ORIENTATION_DIRECTIONS[0].up, params.overhangAngleDeg);
+	const orientation = analyzeOrientations(mesh, geometry, params);
+	const thickness = estimatePrintabilityThickness(mesh, geometry.bounds, params.voxelSizeMm, (phase) => options.onProgress?.({
+		phase: phase.phase,
+		ratio: phase.ratio,
+		label: phase.label
+	}));
+	const volumeMm3 = Math.abs(geometry.signedVolume);
+	const surfaceAreaMm2 = geometry.surfaceArea;
+	const minFeatureMm = sortedMinimum(geometry.bounds.size);
+	const estimate = estimatePrint(surfaceAreaMm2, volumeMm3, geometry.bounds.size.z, params);
+	const recommended = orientation.options.find((option) => option.recommended) ?? orientation.options[0];
+	const issues = buildIssues({
+		mesh,
+		health,
+		thickness,
+		overhangAreaMm2: currentOverhang.overhangAreaMm2,
+		surfaceAreaMm2,
+		volumeMm3,
+		minFeatureMm,
+		options: orientation.options,
+		recommended,
+		params
+	});
+	const base = {
+		tool: "mz-3d-viewer-printability",
+		version: PRINTABILITY_VERSION,
+		generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+		source: {
+			...source,
+			triangleCount
+		},
+		params,
+		printer: DEFAULT_PRINTER,
+		bounds: geometry.bounds,
+		volumeMm3,
+		surfaceAreaMm2,
+		overhang: {
+			thresholdDeg: params.overhangAngleDeg,
+			overhangAreaMm2: currentOverhang.overhangAreaMm2,
+			overhangRatio: surfaceAreaMm2 > 0 ? currentOverhang.overhangAreaMm2 / surfaceAreaMm2 : 0,
+			bedContactAreaMm2: currentOverhang.bedContactAreaMm2
+		},
+		thickness,
+		minFeature: {
+			minDimensionMm: minFeatureMm,
+			thresholdMm: minFeatureThreshold(params.nozzleMm),
+			tooThin: minFeatureMm < minFeatureThreshold(params.nozzleMm) - 1e-9
+		},
+		meshHealth: health,
+		estimate,
+		orientation,
+		units: {
+			mmPerUnit: source.mmPerUnit,
+			note: source.mmPerUnit === null ? "源文件未声明单位，按毫米分析" : "几何已换算为毫米"
+		}
+	};
+	return {
+		...base,
+		issues,
+		suggestions: buildSuggestions(base, recommended, orientation.options[0], issues),
+		grade: gradeOf(issues)
+	};
+}
+//#endregion
+export { ACCEPTED_EXTENSIONS, AnimatedDepthBounds, CAD_QUALITY_PRESETS, DEFAULT_PRINTABILITY_PARAMS, PRINTABILITY_MATERIALS, DEFAULT_PRINTER as PRINTABILITY_PRINTER, ViewDepthBounds, WebGPUUnavailableError, analyzePrintability, configureCadAssets, createModelViewer, detectFormat, parseFiles, parseModel, probePressure, readSurfaceData };
 
 //# sourceMappingURL=index.js.map
