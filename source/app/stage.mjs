@@ -105,9 +105,9 @@ function openWebGL(canvas,{AnimatedDepthBounds,ViewDepthBounds}) {
       h=Math.max(size.y*.63,size.x*.62,size.z*.62);
       bb.getCenter(controls.target);
       camera.near=Math.max(.0001,extent*.002);camera.far=extent*20;dist=extent*3;
-      ambient.intensity=model.format==='mmd'?.44:1.37;
-      key.intensity=model.format==='mmd'?.54:2.05;
-      rim.intensity=model.format==='mmd'?.14:1.1;
+      ambient.intensity=model.softLighting?1.05:model.format==='mmd'?.44:1.37;
+      key.intensity=model.softLighting?1.28:model.format==='mmd'?.54:2.05;
+      rim.intensity=model.softLighting?.34:model.format==='mmd'?.14:1.1;
       activeRoot=root;resize();view([0,0,1]);
       return {root};
     },

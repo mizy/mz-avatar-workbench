@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f4f3ed"><meta name="referrer" content="no-referrer">
-<meta name="description" content="浏览器里的 3D 角色动作工作台，支持 GLB、PMX、PMD、VMD 和离线使用。模型文件不上传。">
+<meta name="description" content="浏览器里的 3D 角色动作工作台，内置 MMD 和 GLB 角色，支持原版 VMD 动作和离线试播。">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <title>数字人工作台</title><link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./assets/icon-192.png"><link rel="apple-touch-icon" href="./assets/icon-192.png">
@@ -13,7 +13,7 @@
 <a class="skip" href="#workbench">跳到工作区</a>
 <header class="top">
   <a class="brand" href="./" aria-label="数字人工作台首页"><img src="./assets/icon-192.png" width="32" height="32" alt=""><span>数字人工作台</span></a>
-  <div class="top-actions"><a id="local-shortcut" href="#local-heading" hidden>本机角色</a><span id="network" role="status" class="network">正在启动</span><button type="button" id="install" class="text-button" aria-controls="install-help" aria-expanded="false">安装应用</button></div>
+  <div class="top-actions"><span id="network" role="status" class="network">正在启动</span><button type="button" id="install" class="text-button" aria-controls="install-help" aria-expanded="false">安装应用</button></div>
 </header>
 <main id="workbench">
   <details id="install-help" class="install-help" hidden><summary>安装到主屏幕</summary><p>Chrome / Edge：在浏览器菜单中选择「安装应用」。iPhone / iPad：在 Safari 中点「分享 → 添加到主屏幕」。也可以直接使用网页。</p></details>
@@ -39,10 +39,11 @@
       <p id="status" class="status" role="status">正在准备内置角色。</p>
     </section>
     <aside class="studio-side" aria-label="角色与工具">
-      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">角色 · 动作 · 姿势</p><h1 id="page-title">角色试演台</h1><p>选一个角色，看看它怎么动。<br class="desktop-break">不必先准备模型。</p></section>
+      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">角色 · 动作 · 姿势</p><h1 id="page-title">角色试演台</h1><p>选角色，直接试播内置动作。</p></section>
       <section class="cast" aria-labelledby="asset-heading">
         <div class="section-label"><h2 id="asset-heading">内置角色</h2></div>
         <div class="demo-library">
+          <button type="button" data-demo="uka" aria-pressed="false"><i aria-hidden="true">✦</i><strong>乌卡 · Uka</strong><span>GitHub · MMD</span></button>
           <button type="button" data-demo="guide" aria-pressed="false"><i aria-hidden="true">★</i><strong>主页导览员</strong><span>原有角色</span></button>
           <button type="button" data-demo="glb" aria-pressed="false"><i aria-hidden="true">01</i><strong>潮汐机器人</strong><span>GLB</span></button>
           <button type="button" data-demo="lagoon" aria-pressed="false"><i aria-hidden="true">02</i><strong>潮汐机器人</strong><span>MMD</span></button>
@@ -50,10 +51,7 @@
           <button type="button" data-demo="cc0" aria-pressed="false"><i aria-hidden="true">04</i><strong>通用人偶</strong><span>CC0</span></button>
         </div>
       </section>
-      <section id="local-shelf" class="cast" hidden aria-labelledby="local-heading">
-        <div class="section-label"><h2 id="local-heading">我的本机角色</h2><span>仅本机</span></div>
-        <div class="demo-library local-avatars" id="local-avatars"></div>
-      </section>
+      <p class="hint" id="uka-credit" hidden>Uka 由名古屋工业大学与 Avatar Symbiotic Society 制作。<a href="./notices.txt">CC BY 4.0 与来源</a></p>
       <section class="pose-panel" id="pose-buttons" hidden aria-labelledby="pose-heading">
         <div class="section-label"><h2 id="pose-heading">定格姿势</h2></div>
         <div class="poses"><button type="button" data-pose="a-pose" aria-pressed="false">A-Pose</button><button type="button" data-pose="t-pose" aria-pressed="false">T-Pose</button><button type="button" data-pose="reach" aria-pressed="false">双手前伸</button><button type="button" data-pose="greeting" aria-pressed="false">招手定格</button></div>
@@ -63,21 +61,9 @@
           <div class="motion-extras"><label>速度 <select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label><input id="loop" type="checkbox" checked> 循环</label><label><input type="checkbox" id="show-skeleton" disabled> 显示骨架</label></div>
           <p class="hint" id="summary">正在读取角色…</p><p id="motion-note" class="hint" role="status">带动画的 GLB 可直接播放。</p>
         </details>
-        <details id="dance-sources"><summary>经典 MMD 舞蹈来源</summary>
-          <p class="hint">以下是原作者配布或发布页，不是本站内置舞蹈。下载前请看作者许可，取得匹配的 VMD 后可在本机试播。</p>
-          <ul class="sources"><li><a href="https://www.nicovideo.jp/watch/sm29180863">极乐净土 · yurie</a></li><li><a href="https://www.nicovideo.jp/watch/sm31873399">桃源恋歌 · moka</a></li><li><a href="https://sola-mmd.hatenablog.com/entry/2021/10/10/214808">砂之行星、ray、METEOR · SOLAnimation</a></li></ul>
-        </details>
-        <details id="mmd"><summary>打开本机文件</summary>
-          <label class="field">导入 GLB<input id="glb" type="file" accept=".glb"></label>
-          <label class="field">选择 MMD 文件夹<input id="folder" type="file" webkitdirectory multiple></label>
-          <label class="field">MMD ZIP 或模型<input id="package" type="file" accept=".zip,.pmx,.pmd"></label>
-          <label class="field" id="mmd-model-row" hidden>选择模型<select id="mmd-model"></select></label>
-          <label class="field">添加匹配的 VMD<input id="vmd" type="file" accept=".vmd" disabled></label>
-          <p class="hint">GLB、PMX、PMD 和 VMD 只在本机读取。MMD 支持骨骼与顶点表情，暂不播放镜头或模拟刚体。</p>
-        </details>
       </section>
     </aside>
   </div>
 </main>
-<footer><span>直接试播 · 文件不上传</span><a href="./notices.txt">素材与许可</a></footer>
+<footer><span>全部角色与动作均已内置</span><a href="./notices.txt">素材与许可</a></footer>
 </body></html>

@@ -1,13 +1,13 @@
 import { SkeletonHelper } from 'three';
 import { openStage, disposeRoot } from './stage.mjs';
 import { parseGLB, prepareGltfMotion } from './glb.mjs';
-import {catalog,motions as demoMotions,dances,poses,readBuiltIn,readLocalCatalog,readLocalCharacter} from './library.mjs';
+import {catalog,motions as demoMotions,dances,poses,ukaMotions,readBuiltIn} from './library.mjs';
 import {studioActions} from './studio-motions.mjs';
 
 const $=id=>document.getElementById(id);
 let stage, stagePromise, active, ticker=0, revision=0, motionRevision=0, abort, helper;
 let clips=[], drivers, motion, seconds=0, previous=0, playing=false, scrubbing=false, resumeAfterScrub=false;
-let mmdFiles=[], mmdModels=[], mmdCurrent, cancelArchive, installEvent;
+let cancelArchive, installEvent;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const status=t=>{ $('status').textContent=t; };
 const note=t=>{ $('motion-note').textContent=t; };
@@ -115,8 +115,8 @@ async function selectClip(index,{autoplay=false}={}) {
 const getStage=()=>stagePromise??=(openStage($('canvas')).then(s=>stage=s));
 function showBuiltIn(key){
   for(const b of document.querySelectorAll('[data-demo]'))b.setAttribute('aria-pressed',String(b.dataset.demo===key));
-  for(const b of document.querySelectorAll('[data-local]'))b.setAttribute('aria-pressed',String(b.dataset.local===key));
-  $('pose-buttons').hidden=!catalog[key]?.mmd;
+  $('pose-buttons').hidden=!catalog[key]?.mmd||catalog[key]?.pack;
+  $('uka-credit').hidden=key!=='uka';
   for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed','false');
 }
 function start(text){
@@ -127,27 +127,26 @@ function start(text){
   cancelArchive?.();
   setPlaying(false);setLoading(true,text);status(text);
   document.querySelector('.transport').inert=true;$('quick-actions').inert=true;
-  $('vmd').disabled=true;return id;
+  return id;
 }
 function done(id,msg,failed=false){
   if(id!==revision)return;
   setLoading(false);status(msg);$('status').dataset.error=String(failed);
   document.querySelector('.transport').inert=false;$('quick-actions').inert=false;
-  if(failed)$('vmd').disabled=active?.format!=='mmd';
+
 }
 const mmdLib=()=>import('./mmd.mjs');
 async function openGLB(file,demo,request){
-  const id=request??start('正在读取本机 GLB…');
+  const id=request??start('正在加载角色…');
   try{
     const [m]=await Promise.all([parseGLB(file),getStage()]);
     if(id!==revision){disposeRoot(m.root);return;}
-    mmdCurrent=undefined;mmdFiles=[];mmdModels=[];$('mmd-model-row').hidden=true;
     mountModel(m,demo?.label??file.name);
     if(demo?.studio)setClipOptions(studioActions(m.root));
     if(demo?.key==='cc0'){for(const c of clips)if(c.label==='舞步')c.dance=true;buildQuickActions(clips);}
     showBuiltIn(demo?.key);
     if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
-    done(id,demo&&!demo.local?'内置示例，支持动作试播。':'本机 GLB 已打开，不上传。');
+    done(id,'内置示例，支持动作试播。');
   }catch(e){done(id,e?.message??'无法打开 GLB。',true);}
 }
 async function loadDemo(key='glb'){
@@ -158,7 +157,14 @@ async function loadDemo(key='glb'){
     const file=await readBuiltIn(asset.model,signal);
     if(id!==revision)return;
     if(!asset.mmd)return openGLB(file,{...asset,key},id);
-    await openMmd(id,file,[file],key);
+    if(asset.pack){
+      setLoading(true,'正在准备 Uka 的模型和动作…');
+      const all=await extract(file,id);
+      if(id!==revision)return;
+      const model=all.find(f=>f.webkitRelativePath==='MS_Uka.pmx');
+      if(!model)throw Error('内置 Uka 缺少 PMX，刷新后重试。');
+      await openMmd(id,model,all,key);
+    }else await openMmd(id,file,[file],key);
   }catch(e){done(id,e?.message??'无法打开演示角色。',true);}
 }
 async function inspectModelHeader(file) {
@@ -185,46 +191,27 @@ function mmdDriver(fileOrName,mesh,labels={}){
     return lib.prepareMmdMotion(mesh,clip);
   }};
 }
-async function openMmd(id,file,files,builtin,local){
+async function openMmd(id,file,files,builtin){
   try{
     const [lib]=await Promise.all([mmdLib(),getStage(),inspectModelHeader(file)]);
     if(id!==revision)return;
     const m=await lib.parseMMD(file,files);
     if(id!==revision){disposeRoot(m.root);return;}
-    mountModel(m,builtin?catalog[builtin].label:local?.name??file.name);mmdCurrent=m.mesh;$('vmd').disabled=false;
-    showBuiltIn(builtin??local?.id);
-    drivers=builtin?[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
+    if(builtin==='uka')m.softLighting=true;
+    mountModel(m,catalog[builtin].label);
+    showBuiltIn(builtin);
+    drivers=builtin==='uka'?ukaMotions.flatMap(([key,label])=>{
+      const vmd=files.find(f=>f.webkitRelativePath==='motion/'+key+'.vmd');
+      return vmd?[mmdDriver(vmd,m.mesh,{label,hint:'MMDAgent-EX 原版 VMD · CC BY 4.0'})]:[];
+    }):[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
       ...dances.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'原创 VMD 舞蹈 · CC0',dance:true})),
-      ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))]:lib.motionFiles(files).map(f=>mmdDriver(f,m.mesh));
+      ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))];
     setClipOptions(drivers);
     if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
-    else note('请添加与当前角色匹配的 VMD。');
-    done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:(builtin?'内置 PMX，动作和姿势无需上传。':'MMD 已打开。模型和贴图均在本机读取。'));
+    else note('这份内置角色没有可播放动作。');
+    done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:
+      (builtin==='uka'?'Uka · 原版模型与动作已就绪。':'内置 PMX，动作和姿势无需上传。'));
   }catch(e){done(id,e?.message??'无法打开 MMD 模型。',true);}
-}
-async function openLocal(entry){
-  const id=start('正在打开本机角色…');
-  try{
-    const {file,files}=await readLocalCharacter(entry,abort.signal);
-    if(id!==revision)return;
-    if(files)await openMmd(id,file,files,undefined,entry);
-    else await openGLB(file,{label:entry.name,key:entry.id,local:true},id);
-  }catch(e){done(id,e?.message??'无法打开本机角色。',true);}
-}
-async function showLocalShelf(){
-  try{
-    const entries=await readLocalCatalog();
-    if(!Array.isArray(entries)||!entries.length)return;
-    const order={MMD:0,Rig:1,Other:2}, kind=x=>x.files?'MMD':x.rigged?'Rig':'Other';
-    entries.sort((a,b)=>order[kind(a)]-order[kind(b)]);
-    for(const entry of entries){
-      const b=document.createElement('button'),name=document.createElement('strong'),format=document.createElement('span');
-      b.type='button';b.dataset.local=entry.id;b.setAttribute('aria-pressed','false');
-      name.textContent=entry.name;format.textContent=entry.files?'MMD':entry.rigged?'带骨骼':'静态';
-      b.append(name,format);b.addEventListener('click',()=>openLocal(entry));$('local-avatars').append(b);
-    }
-    $('local-shelf').hidden=false;$('local-shortcut').hidden=false;
-  }catch{} // Public and standalone copies have no private shelf.
 }
 function extract(file,id) {
   return new Promise((resolve,reject)=>{
@@ -232,7 +219,7 @@ function extract(file,id) {
     const cancel=()=>{clearTimeout(timeout);close();resolve([]);};
     const close=()=>{w.terminate();if(cancelArchive===cancel)cancelArchive=undefined;};
     cancelArchive=cancel;
-    const timeout=setTimeout(()=>{close();reject(Error('解压超时，请把模型和动作单独从文件夹导入。'));},25000);
+    const timeout=setTimeout(()=>{close();reject(Error('内置资源解压超时，请重试。'));},25000);
     w.onerror=()=>{clearTimeout(timeout);close();reject(Error('无法打开 ZIP 解压组件。'));};
     w.onmessage=({data})=>{
       clearTimeout(timeout);close();if(id!==revision)return resolve([]);
@@ -242,21 +229,6 @@ function extract(file,id) {
     };
     w.postMessage(file);
   });
-}
-async function openFiles({files,archive}){
-  const id=start(archive?'正在本机检查并解压 ZIP…':'正在读取 MMD 文件…');
-  try{
-    const [lib,safe]=await Promise.all([mmdLib(),import('./zip.mjs')]);
-    if(id!==revision)return;
-    const all=archive?await extract(archive,id):safe.checkLocalFiles(files);
-    if(id!==revision)return;
-    const picked=lib.modelFiles(all);
-    if(!picked.length)throw Error('没有找到 PMX／PMD。请选择模型文件或包含模型的 ZIP／文件夹。');
-    mmdFiles=all;mmdModels=picked;
-    $('mmd-model').replaceChildren(...picked.map((f,i)=>new Option(f.webkitRelativePath||f.name,String(i))));
-    $('mmd-model-row').hidden=picked.length<2;
-    await openMmd(id,picked[0],all);
-  }catch(e){done(id,e?.message??'文件无法读取。',true);}
 }
 function setView(value){
   if(!stage)return;
@@ -287,16 +259,6 @@ document.addEventListener('keydown',e=>{
   if(e.target.closest('button,input,select,textarea,a,summary,[contenteditable]')||document.querySelector('.transport').inert)return;
   e.preventDefault();$('play').click();
 });
-$('glb').addEventListener('change',({target})=>{ const f=target.files[0];if(f)openGLB(f);target.value=''; });
-$('folder').addEventListener('change',({target})=>{const f=[...target.files];if(f.length)openFiles({files:f});target.value='';});
-$('package').addEventListener('change',({target})=>{const f=target.files[0];if(f)openFiles(f.name.toLowerCase().endsWith('.zip')?{archive:f}:{files:[f]});target.value='';});
-$('mmd-model').addEventListener('change',()=>{const f=mmdModels[$('mmd-model').value];if(f)openMmd(start('正在切换 MMD 模型…'),f,mmdFiles);});
-$('vmd').addEventListener('change',({target})=>{
-  const f=target.files[0];target.value='';
-  if(!f||!mmdCurrent||active?.mesh!==mmdCurrent)return;
-  drivers=[...clips,mmdDriver(f,mmdCurrent)];setClipOptions(drivers);
-  $('clip').value=String(drivers.length-1);selectClip(drivers.length-1,{autoplay:true});
-});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)setPlaying(false);});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;});
 $('install').addEventListener('click',async()=>{
@@ -307,4 +269,3 @@ const signal=()=>{const online=navigator.onLine;$('network').textContent=online?
 window.addEventListener('online',signal);window.addEventListener('offline',signal);signal();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{$('network').textContent='离线缓存未启用';});
 loadDemo('guide');
-showLocalShelf();

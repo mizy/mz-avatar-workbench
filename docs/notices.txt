@@ -1,3 +1,7 @@
+Uka (ウカ): CG-CA Uka (c) 2023-2024 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Source (PMX, textures and nine VMD tracks): https://github.com/mmdagent-ex/uka/tree/659f0d1a740fec68bb2817dc9c694a35e7a15f12
+Changes: selected files bundled; textures at most 1024 px per side for the web. PMX and VMD files are unmodified. No affiliation or endorsement implied.
+
 主页导览员：复用原已公开的主页角色模型与动作；不含录音或声纹，非 CC0 素材。
 https://mizy.github.io/
 

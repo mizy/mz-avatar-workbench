@@ -6,7 +6,7 @@ const base=process.env.BASE||'http://127.0.0.1:8796/';
  const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu']});
  try{
   for(const [width,height] of [[320,667],[390,844],[1440,900]]){
-   const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'});
+   const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce',serviceWorkers:'block'});
    const errors=[];page.on('pageerror',error=>errors.push(error.message));
    await page.goto(base);await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('内置示例'));
    const test=await page.evaluate(()=>{
@@ -36,9 +36,13 @@ const base=process.env.BASE||'http://127.0.0.1:8796/';
    await page.locator('#show-skeleton').check();
    await page.locator('#speed').selectOption('2');
    await page.locator('#loop').uncheck();
-   await page.locator('#mmd summary').click();
-   await page.locator('#glb').setInputFiles({name:'invalid.glb',mimeType:'model/gltf-binary',buffer:Buffer.from('not a glb')});
-   await page.waitForFunction(()=>document.querySelector('#status[data-error="true"]')?.textContent.includes('有效'));
+   assert.equal(await page.locator('input[type=file]').count(),0);
+   const fail = route=>route.fulfill({status:503,body:'fixture'});
+   await page.route('**/assets/uka.zip',fail);
+   await page.locator('[data-demo="uka"]').click();
+   await page.waitForFunction(()=>document.querySelector('#status[data-error="true"]')?.textContent.includes('资源'));
+   assert.equal(await page.locator('#stage-title').textContent(),'余烬机器人 · MMD');
+   await page.unroute('**/assets/uka.zip',fail);
    await page.locator('[data-demo="glb"]').click();
    await page.waitForFunction(()=>document.querySelector('#status[data-error="false"]')?.textContent.includes('内置示例'));
    await page.locator('#install').click(); // Incognito has no native install prompt.
