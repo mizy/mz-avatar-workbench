@@ -67,7 +67,7 @@ function mountModel(model,name) {
     setClipOptions(drivers);
     note(names.length?'拖动进度条可逐帧看肩、肘和手。':'这份 GLB 没有内嵌动作，可以旋转查看。');
   }
-  stage.view([0,0,1]);redraw();
+  setView('0,0,1');redraw();
 }
 function setClipOptions(items) {
   clips=items;$('clip').replaceChildren(...(items.length?items.map((c,i)=>new Option(c.label,String(i))):[new Option('暂无动作','')]));
@@ -89,7 +89,7 @@ async function selectClip(index,{autoplay=false}={}) {
     for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed',String(c.pose===b.dataset.pose));
     if(c.pose){$('play').disabled=true;$('seek').disabled=true;}
     else if(autoplay)setPlaying(true);
-  }catch(err){if(token===motionRevision){clearMotion();note(err?.message??'动作加载失败。');}}
+  }catch(err){if(token===motionRevision){clearMotion();const msg=err?.message??'动作加载失败。';note(msg);status(msg);$('status').dataset.error='true';}}
 }
 const getStage=()=>stagePromise??=(openStage($('canvas')).then(s=>stage=s));
 function showBuiltIn(key){
@@ -99,12 +99,13 @@ function showBuiltIn(key){
 }
 function start(text){
   const id=++revision;
+  $('status').dataset.error='false';
   abort?.abort();abort=new AbortController();
   cancelArchive?.();
   clearMotion();setClipOptions([]);setLoading(true,text);status(text);
   $('vmd').disabled=true;showBuiltIn(undefined);return id;
 }
-function done(id,msg){if(id===revision){setLoading(false);status(msg);}}
+function done(id,msg,failed=false){if(id===revision){setLoading(false);status(msg);$('status').dataset.error=String(failed);}}
 const mmdLib=()=>import('./mmd.mjs');
 async function openGLB(file,demo,request){
   const id=request??start('正在读取本机 GLB…');
@@ -116,7 +117,7 @@ async function openGLB(file,demo,request){
     if(demo)showBuiltIn(demo.key);
     if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
     done(id,demo?'内置示例，支持动作试播。':'本机 GLB 已打开，不上传。');
-  }catch(e){done(id,e?.message??'无法打开 GLB。');}
+  }catch(e){done(id,e?.message??'无法打开 GLB。',true);}
 }
 async function loadDemo(key='glb'){
   const asset=catalog[key];if(!asset)return;
@@ -127,7 +128,7 @@ async function loadDemo(key='glb'){
     if(id!==revision)return;
     if(!asset.mmd)return openGLB(file,{...asset,key},id);
     await openMmd(id,file,[file],key);
-  }catch(e){done(id,e?.message??'无法打开演示角色。');}
+  }catch(e){done(id,e?.message??'无法打开演示角色。',true);}
 }
 async function inspectModelHeader(file) {
   if(file.size>85*1024*1024)throw Error('单个 PMX/PMD 最大 85 MB。');
@@ -167,7 +168,7 @@ async function openMmd(id,file,files,builtin){
     if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
     else note('请添加与当前角色匹配的 VMD。');
     done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:(builtin?'内置 PMX，动作和姿势无需上传。':'MMD 已打开。模型和贴图均在本机读取。'));
-  }catch(e){done(id,e?.message??'无法打开 MMD 模型。');}
+  }catch(e){done(id,e?.message??'无法打开 MMD 模型。',true);}
 }
 function extract(file,id) {
   return new Promise((resolve,reject)=>{
@@ -199,9 +200,14 @@ async function openFiles({files,archive}){
     $('mmd-model').replaceChildren(...picked.map((f,i)=>new Option(f.webkitRelativePath||f.name,String(i))));
     $('mmd-model-row').hidden=picked.length<2;
     await openMmd(id,picked[0],all);
-  }catch(e){done(id,e?.message??'文件无法读取。');}
+  }catch(e){done(id,e?.message??'文件无法读取。',true);}
 }
-for(const b of document.querySelectorAll('[data-view]'))b.addEventListener('click',()=>stage?.view(b.dataset.view.split(',').map(Number)));
+function setView(value){
+  if(!stage)return;
+  stage.view(value.split(',').map(Number));
+  for(const b of document.querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===value));
+}
+for(const b of document.querySelectorAll('[data-view]'))b.addEventListener('click',()=>setView(b.dataset.view));
 $('show-skeleton').addEventListener('change',()=>{
   if(!active)return;
   if($('show-skeleton').checked){helper=new SkeletonHelper(active.root);helper.material.depthTest=false;helper.renderOrder=99;stage.layer(helper);}
@@ -231,9 +237,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)setPlaying(
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;});
 $('install').addEventListener('click',async()=>{
   if(installEvent){const e=installEvent;installEvent=undefined;await e.prompt();}
-  else{const help=$('install-help');help.hidden=!help.hidden;if(!help.hidden)help.open=true;}
+  else{const help=$('install-help');help.hidden=!help.hidden;$('install').setAttribute('aria-expanded',String(!help.hidden));if(!help.hidden)help.open=true;}
 });
-const signal=()=>{$('network').textContent=navigator.onLine?'在线':'离线可用';};
+const signal=()=>{const online=navigator.onLine;$('network').textContent=online?'在线':'离线可用';$('network').dataset.offline=String(!online);};
 window.addEventListener('online',signal);window.addEventListener('offline',signal);signal();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{$('network').textContent='离线缓存未启用';});
 loadDemo();

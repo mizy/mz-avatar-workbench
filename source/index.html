@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#111b20"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f4f3ed"><meta name="referrer" content="no-referrer">
 <meta name="description" content="浏览器里的 3D 角色动作工作台，支持 GLB、PMX、PMD、VMD 和离线使用。模型文件不上传。">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <title>数字人工作台</title><link rel="manifest" href="./manifest.webmanifest">
@@ -8,33 +8,66 @@
 <link rel="stylesheet" href="./app/style.css">
 <script type="importmap">{"imports":{"three":"./viewer/three/build/three.module.js","three/webgpu":"./viewer/three/build/three.webgpu.js","three/tsl":"./viewer/three/build/three.tsl.js","three/addons/":"./viewer/three/examples/jsm/"}}</script>
 <script type="module" src="./app/main.mjs"></script>
-</head><body>
-<header class="top"><div class="brand"><img src="./assets/icon-192.png" width="42" height="42" alt=""><div><h1>数字人工作台</h1><p>预览角色，调试动作</p></div></div><div class="top-actions"><span id="network" role="status" class="pill">正在启动</span><button type="button" id="install">安装应用</button></div></header>
-<main>
-<section class="intro"><div><p class="eyebrow">3D 动作工作台</p><h2>让角色动起来</h2><p>打开即可试播角色、动作与姿势，不用上传文件。</p></div><details id="install-help" hidden><summary>怎么安装</summary><p>Chrome / Edge：用浏览器菜单里的「安装应用」。iPhone / iPad：用 Safari 的「分享 → 添加到主屏幕」。没有安装入口也可以直接使用网页。</p></details></section>
-<div class="workspace">
-<section class="stage-card" aria-labelledby="stage-title"><div class="stage-head"><div><h2 id="stage-title">潮汐机器人</h2><p id="summary">正在读取角色…</p></div><div class="view-controls" aria-label="相机视角"><button data-view="0,0,1">正面</button><button data-view="1,0,0">侧面</button><button data-view="0,0,-1">背面</button><button data-view="1,.35,1">斜侧</button></div></div>
-<div id="display"><canvas id="canvas" aria-label="可旋转的 3D 角色"></canvas><div class="overlay" id="loading"><span class="spinner" aria-hidden="true"></span><span>正在加载 3D 查看器…</span></div></div>
-<div class="stage-footer"><p id="status" role="status">正在准备内置角色。</p><label><input type="checkbox" id="show-skeleton" disabled> 显示骨架</label></div></section>
-<aside>
-<section class="card" aria-labelledby="motion-heading"><h2 id="motion-heading">动作</h2><label for="clip">选择动作</label><select id="clip" disabled><option>暂无动作</option></select>
-<div class="motion-buttons"><button class="accent" id="play" disabled>播放</button><button id="reset" disabled>恢复站姿</button></div>
-<label for="seek">进度 <output id="time" for="seek">0.00 秒</output></label><input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled>
-<div class="motion-extras"><label>播放速度 <select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label><input id="loop" type="checkbox" checked> 循环</label></div>
-<div class="pose-buttons" id="pose-buttons" hidden aria-label="定格姿势"><button data-pose="a-pose" aria-pressed="false">A-Pose</button><button data-pose="t-pose" aria-pressed="false">T-Pose</button><button data-pose="reach" aria-pressed="false">双手前伸</button><button data-pose="greeting" aria-pressed="false">招手定格</button></div>
-<p id="motion-note" class="hint">GLB 需要已绑骨和内嵌动作，才可以在此试播。</p></section>
-<section class="card" aria-labelledby="asset-heading"><h2 id="asset-heading">内置角色</h2>
-<div class="demo-library"><button data-demo="glb" aria-pressed="false"><strong>潮汐机器人</strong><span>GLB · 10 段动作</span></button><button data-demo="lagoon" aria-pressed="false"><strong>潮汐机器人</strong><span>MMD · PMX / VMD</span></button><button data-demo="ember" aria-pressed="false"><strong>余烬机器人</strong><span>MMD · PMX / VMD</span></button><button data-demo="cc0" aria-pressed="false"><strong>通用人偶</strong><span>CC0 · 7 段动作</span></button></div>
-<p class="hint">内置模型与动作按 CC0 开放。<a href="./notices.txt">素材许可</a></p>
-<details id="mmd"><summary>从本机打开模型和动作（可选）</summary>
-<label class="field">导入 GLB<input id="glb" type="file" accept=".glb"></label>
-<p class="hint">保留 PMX／PMD 旁边的贴图目录。ZIP 可直接选，不需要先解压。</p>
-<label class="field">选择 MMD 文件夹<input id="folder" type="file" webkitdirectory multiple></label>
-<label class="field">MMD ZIP 或模型<input id="package" type="file" accept=".zip,.pmx,.pmd"></label>
-<label class="field" id="mmd-model-row" hidden>选择模型<select id="mmd-model"></select></label>
-<label class="field">添加匹配的 VMD<input id="vmd" type="file" accept=".vmd" disabled></label>
-<p class="hint">支持骨骼与顶点表情。不自动迁移动作，不播放 VMD 镜头，不模拟布料或刚体。</p>
-</details><p class="hint">模型和动作只在当前浏览器内读取，不上传。刷新后请重新选本机文件。</p></section>
-</aside></div></main>
-<footer>数字人工作台 · 角色文件不上传 · <a href="./notices.txt">第三方许可</a></footer>
+</head>
+<body>
+<a class="skip" href="#workbench">跳到工作区</a>
+<header class="top">
+  <a class="brand" href="./" aria-label="数字人工作台首页"><img src="./assets/icon-192.png" width="32" height="32" alt=""><span>数字人工作台</span></a>
+  <div class="top-actions"><span id="network" role="status" class="network">正在启动</span><button type="button" id="install" class="text-button" aria-controls="install-help" aria-expanded="false">安装应用</button></div>
+</header>
+<main id="workbench">
+  <details id="install-help" class="install-help" hidden><summary>安装到主屏幕</summary><p>Chrome / Edge：在浏览器菜单中选择「安装应用」。iPhone / iPad：在 Safari 中点「分享 → 添加到主屏幕」。也可以直接使用网页。</p></details>
+  <div class="workspace">
+    <section class="stage-card" aria-labelledby="stage-title">
+      <div id="display" class="stage">
+        <canvas id="canvas" aria-label="可旋转的 3D 角色"></canvas>
+        <div class="stage-caption"><span>当前角色</span><h2 id="stage-title">潮汐机器人</h2></div>
+        <div class="overlay" id="loading"><span class="spinner" aria-hidden="true"></span><span>正在加载角色…</span></div>
+        <div class="view-controls" role="group" aria-label="相机视角">
+          <button type="button" data-view="0,0,1" aria-pressed="true">正面</button><button type="button" data-view="1,0,0" aria-pressed="false">侧面</button><button type="button" data-view="0,0,-1" aria-pressed="false">背面</button><button type="button" data-view="1,.35,1" aria-pressed="false">斜侧</button>
+        </div>
+      </div>
+      <section class="transport" aria-label="动作播放">
+        <div class="transport-row">
+          <button type="button" class="accent" id="play" disabled>播放</button>
+          <div class="clip-field"><label for="clip">选择动作</label><select id="clip" disabled><option>暂无动作</option></select></div>
+          <button type="button" id="reset" class="text-button reset" disabled>重置动作</button>
+        </div>
+        <div class="timeline"><label class="sr-only" for="seek">播放进度</label><input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled><output id="time" for="seek">0.00 秒</output></div>
+      </section>
+      <p id="status" class="status" role="status">正在准备内置角色。</p>
+    </section>
+    <aside class="studio-side" aria-label="角色与工具">
+      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">角色 · 动作 · 姿势</p><h1 id="page-title">角色试演台</h1><p>选一个角色，看看它怎么动。<br class="desktop-break">不必先准备模型。</p></section>
+      <section class="cast" aria-labelledby="asset-heading">
+        <div class="section-label"><h2 id="asset-heading">内置角色</h2></div>
+        <div class="demo-library">
+          <button type="button" data-demo="glb" aria-pressed="false"><i aria-hidden="true">01</i><strong>潮汐机器人</strong><span>GLB</span></button>
+          <button type="button" data-demo="lagoon" aria-pressed="false"><i aria-hidden="true">02</i><strong>潮汐机器人</strong><span>MMD</span></button>
+          <button type="button" data-demo="ember" aria-pressed="false"><i aria-hidden="true">03</i><strong>余烬机器人</strong><span>MMD</span></button>
+          <button type="button" data-demo="cc0" aria-pressed="false"><i aria-hidden="true">04</i><strong>通用人偶</strong><span>CC0</span></button>
+        </div>
+      </section>
+      <section class="pose-panel" id="pose-buttons" hidden aria-labelledby="pose-heading">
+        <div class="section-label"><h2 id="pose-heading">定格姿势</h2></div>
+        <div class="poses"><button type="button" data-pose="a-pose" aria-pressed="false">A-Pose</button><button type="button" data-pose="t-pose" aria-pressed="false">T-Pose</button><button type="button" data-pose="reach" aria-pressed="false">双手前伸</button><button type="button" data-pose="greeting" aria-pressed="false">招手定格</button></div>
+      </section>
+      <section class="utilities" aria-label="工作台工具">
+        <details id="inspect"><summary>播放设置与骨架</summary>
+          <div class="motion-extras"><label>速度 <select id="speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label><input id="loop" type="checkbox" checked> 循环</label><label><input type="checkbox" id="show-skeleton" disabled> 显示骨架</label></div>
+          <p class="hint" id="summary">正在读取角色…</p><p id="motion-note" class="hint" role="status">带动画的 GLB 可直接播放。</p>
+        </details>
+        <details id="mmd"><summary>打开本机文件</summary>
+          <label class="field">导入 GLB<input id="glb" type="file" accept=".glb"></label>
+          <label class="field">选择 MMD 文件夹<input id="folder" type="file" webkitdirectory multiple></label>
+          <label class="field">MMD ZIP 或模型<input id="package" type="file" accept=".zip,.pmx,.pmd"></label>
+          <label class="field" id="mmd-model-row" hidden>选择模型<select id="mmd-model"></select></label>
+          <label class="field">添加匹配的 VMD<input id="vmd" type="file" accept=".vmd" disabled></label>
+          <p class="hint">GLB、PMX、PMD 和 VMD 只在本机读取。MMD 支持骨骼与顶点表情，暂不播放镜头或模拟刚体。</p>
+        </details>
+      </section>
+    </aside>
+  </div>
+</main>
+<footer><span>直接试播 · 文件不上传</span><a href="./notices.txt">素材与许可</a></footer>
 </body></html>

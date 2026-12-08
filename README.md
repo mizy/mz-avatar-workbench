@@ -10,6 +10,8 @@
 
 内置示例均按 CC0 开放。通用人偶的动作来自 [Quaternius](https://quaternius.com/packs/universalanimationlibrary.html)，由 [KinemIQ 整理及导出](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，本项目只合并了非战斗示例。应用不发布用户导入的素材。依赖和素材归属见[许可声明](docs/notices.txt)。
 
+视觉主题：以 [Theme Factory 的 Ocean Depths](https://github.com/anthropics/skills/blob/main/skills/theme-factory/themes/ocean-depths.md) 为参考，用深蓝舞台、暖白底色和少量青色区分重点控件。中文界面使用系统字体，不依赖外部字体请求。
+
 ## 开发及本地验证
 
 `docs/` 是随提交发布的静态站点：`python3 -m http.server 8796 --directory docs`。不要直接用 `file://` 打开，否则安装和离线缓存不可用。

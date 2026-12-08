@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-const backdrop = 0x20323a;
+const backdrop = 0x172b38;
 
 export async function openStage(canvas) {
   const sdk = await import('../viewer/index.js');
