@@ -92,14 +92,17 @@ csp=(f"default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none
      f"script-src 'self' 'sha256-{hashmark}' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
      f"connect-src 'self' blob: data:; img-src 'self' blob: data:; style-src 'self'; manifest-src 'self'")
 (out/'index.html').write_text(html.replace('__CSP__',csp))
+add(base/'refresh.html','refresh.html')
 (out/'notices.txt').write_text('Uka (ウカ): CG-CA Uka (c) 2023-2024 by Nagoya Institute of Technology, Moonshot R&D Goal 1 Avatar Symbiotic Society. CC BY 4.0: https://creativecommons.org/licenses/by/4.0/\nSource (PMX, textures and nine VMD tracks): https://github.com/mmdagent-ex/uka/tree/659f0d1a740fec68bb2817dc9c694a35e7a15f12\nChanges: selected files bundled; textures at most 1024 px per side for the web. PMX and VMD files are unmodified. No affiliation or endorsement implied.\n\n主页导览员：复用原已公开的主页角色模型与动作；不含录音或声纹，非 CC0 素材。\nhttps://mizy.github.io/\n\n原创示例：潮汐机器人、余烬机器人及其 GLB、PMX、VMD 文件（含 4 个姿势）仅就这些原创素材采用 CC0 1.0 通用许可，可复制、修改和再分发。\nhttps://creativecommons.org/publicdomain/zero/1.0/\n\n通用人偶与动作按 CC0 开放。原始动作：Quaternius Universal Animation Library；整理、重定向与 GLB 导出：KinemIQ。本站将六段动作合并到同骨架人偶 GLB。\nhttps://github.com/Kinemiq/free-game-animations/releases/tag/v1.0\nhttps://quaternius.com/packs/universalanimationlibrary.html\n\n'+
  'mz-3d-viewer：viewer/LICENSE-mz-3d-viewer.txt\nThree.js：viewer/three/LICENSE.txt\n'+
  'MMD：app/vendor/mmd/LICENSE-three-mmd，LICENSE-mmd-parser，THIRD_PARTY_NOTICES.md\n\n'+
  '\n'.join(p.read_text() for p in [a.viewer_license,a.three/'LICENSE',a.mmd_vendor/'THIRD_PARTY_NOTICES.md']))
 (out/'.nojekyll').touch()
-assets=sorted(p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file() and p.suffix in ('.mjs','.js','.css','.html','.webmanifest','.png','.glb','.wasm','.pmx','.vmd','.zip','.txt','.json'))
+assets=sorted(p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file() and p.name not in ('refresh.html','refresh.mjs') and p.suffix in ('.mjs','.js','.css','.html','.webmanifest','.png','.glb','.wasm','.pmx','.vmd','.zip','.txt','.json'))
 h=hashlib.sha256((base/'sw-template.js').read_bytes())
-for rel in assets:h.update(rel.encode());h.update((out/rel).read_bytes())
+for rel in [*assets,'refresh.html','app/refresh.mjs']:h.update(rel.encode());h.update((out/rel).read_bytes())
+for name in ('index.html','refresh.html'):
+ f=out/name;f.write_text(f.read_text().replace('__RELEASE__',h.hexdigest()[:20]))
 sw=(base/'sw-template.js').read_text().replace('__STAMP__',h.hexdigest()[:20]).replace('__ASSETS__',json.dumps(['./'+p for p in assets],separators=(',',':')))
 (out/'sw.js').write_text(sw)
 print(f'{len(assets)} cacheable assets; {sum((out/x).stat().st_size for x in assets)/1024**2:.1f} MiB; release {h.hexdigest()[:20]}')

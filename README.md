@@ -35,6 +35,8 @@ python3 source/tools/build.py --viewer /path/to/dist-lib \
 
 上游 GLB 压缩包 SHA-256：`64ca5ab4a92c9da079c5e88ca509391b0a58a24ccf2a1307b16e2f0fc6b23ffc`。本机有 Chrome 和 Playwright 时，启动本地服务后，运行 `node source/tools/presets.cjs` 验证两种渲染、姿势试播及断网打开，`BASE` 可指定其它测试地址。
 
+从旧版 PWA 更新：联网打开同一地址下的 `refresh.html`，它绕过旧版页面缓存，切换到新版本后自动打开工作台，无需清理其他网站的数据。
+
 Mac 本机预览可直接启动同一个目录：
 
 ```sh

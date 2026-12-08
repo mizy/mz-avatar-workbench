@@ -266,5 +266,12 @@ $('install').addEventListener('click',async()=>{
 });
 const signal=()=>{const online=navigator.onLine;$('network').textContent=online?'在线':'离线可用';$('network').dataset.offline=String(!online);};
 window.addEventListener('online',signal);window.addEventListener('offline',signal);signal();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{$('network').textContent='离线缓存未启用';});
+if('serviceWorker' in navigator){
+  const sw=navigator.serviceWorker, release=document.querySelector('meta[name=workbench-release]').content;
+  const initial=sw.controller;
+  sw.addEventListener('controllerchange',()=>{
+    if(initial&&sw.controller&&sw.controller!==initial)location.reload();
+  },{once:true});
+  sw.register('./sw.js?release='+release,{updateViaCache:'none'}).catch(()=>{$('network').textContent='离线缓存未启用';});
+}
 loadDemo('guide');

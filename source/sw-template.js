@@ -1,12 +1,25 @@
 const ROOT=new URL(self.registration.scope);
 const PREFIX='avatar-workbench:'+ROOT.pathname+':';
-const CACHE=PREFIX+'__STAMP__';
+const RELEASE='__STAMP__';
+const CACHE=PREFIX+RELEASE;
 const PATHS=__ASSETS__;
 const KNOWN=new Set(PATHS.map(p=>new URL(p,ROOT).href));
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   // Required shell and same-origin dependencies only; never user-selected blobs.
-  try{for(let i=0;i<PATHS.length;i+=8)await cache.addAll(PATHS.slice(i,i+8));await self.skipWaiting();}
+  try{
+    for(let i=0;i<PATHS.length;i+=8)await Promise.all(PATHS.slice(i,i+8).map(async path=>{
+      const key=new URL(path,ROOT), source=new URL(key);
+      source.searchParams.set('release',RELEASE);
+      const response=await fetch(source,{cache:'reload'});
+      if(!response.ok)throw Error('Unavailable app asset: '+path);
+      if(path==='./index.html'&&!(await response.clone().text()).includes('name="workbench-release" content="'+RELEASE+'"')){
+        throw Error('App shell does not match this release');
+      }
+      await cache.put(key,response);
+    }));
+    await self.skipWaiting();
+  }
   catch(err){await caches.delete(CACHE);throw err;}
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
