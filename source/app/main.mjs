@@ -116,7 +116,6 @@ const getStage=()=>stagePromise??=(openStage($('canvas')).then(s=>stage=s));
 function showBuiltIn(key){
   for(const b of document.querySelectorAll('[data-demo]'))b.setAttribute('aria-pressed',String(b.dataset.demo===key));
   $('pose-buttons').hidden=!catalog[key]?.mmd||catalog[key]?.pack;
-  $('uka-credit').hidden=key!=='uka';
   for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed','false');
 }
 function start(text){

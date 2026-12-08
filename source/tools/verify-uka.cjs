@@ -10,6 +10,10 @@ for(const [w,h,gl] of [[1440,900,false],[390,844,true]]){
  const frame=async value=>{await p.locator('#seek').evaluate((e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));},value);await p.waitForTimeout(160);return p.locator('#canvas').screenshot();};
  await p.goto(url);await text('#status','内置示例');A.equal(await p.locator('input[type=file]').count(),0);
  await p.locator('[data-demo="uka"]').click();await text('#status','原版模型与动作已就绪');await text('#summary',gl?'WebGL 2':'WebGPU');console.log(await p.locator('#summary').textContent());
+ A.equal(await p.locator('a[href]:not([href="./"]):not([href^="#"]), [download]').count(),0);
+ await p.locator('#credits summary').click();
+ A.match(await p.locator('#credits').innerText(),/CC BY 4\.0/);
+ await p.locator('#credits summary').click();
  A.equal(await p.locator('#clip option').count(),9);
  await p.getByRole('button',{name:'微笑',exact:true}).click();await p.waitForFunction(()=>+document.querySelector('#seek').value>.15);
  const a=await frame(0),c=await frame(.8);A.notDeepEqual(a,c);

@@ -85,6 +85,9 @@ summary{cursor:pointer;padding:.66rem .2rem;font-size:.91rem;color:var(--ink);fo
 .motion-extras label{display:flex;align-items:center;gap:.32rem;min-height:44px;white-space:nowrap}
 input[type=checkbox]{accent-color:var(--accent)}
 footer{display:flex;justify-content:space-between;gap:1rem;border-top:1px solid var(--line);margin-top:7px;padding-block:12px calc(18px + env(safe-area-inset-bottom));color:var(--muted);font-size:.8rem}
+#credits{max-width:44ch;text-align:end}
+#credits summary{cursor:pointer}
+#credits p{margin:.45rem 0;text-align:start}
 @media(max-width:760px){
   .top{height:57px}.top-actions{gap:.36rem}.brand img{width:28px;height:28px}
   main{padding-top:15px}.workspace{grid-template-columns:1fr;gap:14px}

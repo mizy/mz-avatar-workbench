@@ -4,7 +4,7 @@
 
 - 默认打开已公开的主页导览员。乌卡（Uka）来自 [MMDAgent-EX 原作者仓库](https://github.com/mmdagent-ex/uka/tree/659f0d1a740fec68bb2817dc9c694a35e7a15f12)，内置 PMX、贴图、9 个原版 VMD。模型和动作原样使用，贴图最大边缩至 1024 px。
 - 两只原创机器人另有 3 段原创 VMD 舞蹈、10 段动作和 4 个姿势；通用人偶保留 7 段 GLB 动作。保留快选、空格播放、拖时间轴和查看骨架。原版 Uka VMD 是表情／对话动作，不标作舞蹈。本项目不含配乐，不模拟衣物、头发及刚体物理。
-- 线上与 Mac 预览使用同一个 `docs/` 发布目录；没有本机角色目录、文件选择或上传入口。可安装为 PWA，首次联网并完成缓存后可断网试播。
+- 线上与 Mac 预览使用同一个 `docs/` 发布目录；没有本机角色目录、文件选择、上传入口或外部下载引导。界面只展示可直接播放的素材，完整来源和许可链接保留在仓库的许可声明中。可安装为 PWA，首次联网并完成缓存后可断网试播。
 - 使用 mz-3d-viewer WebGPU，不支持时回退 WebGL 2。相机根据实际姿势更新深度裁切，不改变缩放和取景。
 
 原创机器人和通用人偶示例按 CC0 开放。主页导览员不按 CC0 再授权，不附带录音或声纹。通用人偶的动作来自 [Quaternius](https://quaternius.com/packs/universalanimationlibrary.html)，由 [KinemIQ 整理及导出](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)，本项目只合并了非战斗示例。依赖和素材归属见[许可声明](docs/notices.txt)。
