@@ -1,25 +1,48 @@
 
 // This module is appended only to the private loopback overlay.
 import {Box3,Vector3} from 'three';
+import {handActions,handFrames,applyPalmRest} from './hand-actions.mjs';
 const cast = $('private-cast'), voiceAudio = $('private-audio');
 const handViews=$('private-hand-views');
-for(const b of handViews.querySelectorAll('[data-hand]'))b.addEventListener('click',()=>{
-  if(!active || !stage)return;
-  const side=b.dataset.hand;
-  if(side==='reset'){stage.resetFrame?.();setView('0,0,1');return;}
-  const chain=[];
-  active.root.updateMatrixWorld(true);
-  active.root.traverse(n=>{
-    if(n.isBone&&(n.name==='Hand'+side||new RegExp('^(Thumb|Index|Middle|Ring|Pinky)[123]'+side+'$').test(n.name)))
-      chain.push(n.getWorldPosition(new Vector3()));
-  });
-  if(chain.length!==16)return;
-  const box=new Box3().setFromPoints(chain);
+const faceButton=$('private-hand-face');
+let selectedHand=null, showBack=false;
+const handButtons=()=>handViews.querySelectorAll('[data-hand]');
+function updateHandButtons(){
+  handButtons().forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.hand===selectedHand)));
+  faceButton.disabled=!selectedHand;faceButton.setAttribute('aria-pressed',String(showBack));
+  faceButton.textContent=showBack?'当前：手背':'当前：掌面';
+}
+function frameSelectedHand(){
+  const h=handFrames(active.root,cast.value,false,true).find(v=>v.side===selectedHand);
+  if(!h)return;
+  const points=h.bones.map(b=>b.getWorldPosition(new Vector3()));
+  if(!h.segments.length){
+    const reach=points[0].distanceTo(points[1]);
+    points[0].lerp(points[1],.62);
+    points.push(points[1].clone().addScaledVector(h.forward,reach*.65));
+  }
+  const box=new Box3().setFromPoints(points);
   const extent=box.getSize(new Vector3()).length();
-  box.expandByScalar(extent*.30);
-  stage.frameHand?.(box,[side==='L'?.44:-.44,.16,1]);
-  handViews.querySelectorAll('[data-hand]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  box.expandByScalar(extent*.42);
+  const dir=h.palm.clone().multiplyScalar(showBack?-1:.60)
+      .add(new Vector3(0,showBack?0:-.66,showBack?.26:1)).normalize();
+  stage.frameHand?.(box,dir.toArray());
+}
+for(const b of handButtons())b.addEventListener('click',()=>{
+  if(!active||!stage)return;
+  if(b.dataset.hand==='reset'){
+    selectedHand=null;showBack=false;
+    stage.resetFrame?.();setView('0,0,1');
+  }else{
+    selectedHand=b.dataset.hand;showBack=false;frameSelectedHand();
+  }
+  updateHandButtons();
 });
+faceButton.addEventListener('click',()=>{
+  if(!active||!stage||!selectedHand)return;
+  showBack=!showBack;frameSelectedHand();updateHandButtons();
+});
+updateHandButtons();
 
 let voiceFrame = 0, mouth = [], mouthValues, privateItems;
 const mouthTick = () => {
@@ -38,42 +61,6 @@ const neutralMouth = () => {
 function stopPrivateSpeech() {
   if(!voiceAudio.paused) voiceAudio.pause();
   neutralMouth(); mouth=[];
-}
-function fingerActions(root,assetKey) {
-  const digits=new Map();
-  root.traverse(o=>{if(o.isBone && /^(Thumb|Index|Middle|Ring|Pinky)[123][LR]$/.test(o.name))digits.set(o.name,o);});
-  if(digits.size!==30)return [];
-  const duration=5;
-  const navy=assetKey==='studio-navy';
-  // Thumb opposition is mirrored from the actual palm and bone axes.
-  const towardCenter=new Map();
-  if(navy)for(const side of ['L','R']){
-    const palm=digits.get('Middle1'+side).getWorldPosition(new Vector3());
-    for(const finger of ['Thumb','Index','Ring','Pinky']){
-      const b=digits.get(finger+'1'+side), center=palm.clone().sub(b.getWorldPosition(new Vector3()));
-      const axis=new Vector3(1,0,0).applyQuaternion(b.getWorldQuaternion(b.quaternion.clone()));
-      towardCenter.set(b.name,-Math.sign(axis.dot(center)));
-    }
-  }
-  const saturate=n=>Math.max(0,Math.min(1,n));
-  const smooth=n=>{const t=saturate(n);return t*t*(3-2*t);};
-  const pulse=(t,a,b,c,d)=>smooth((t-a)/(b-a))*(1-smooth((t-c)/(d-c)));
-  return [{label:'手指检查 · 张合与分指',hint:'先双手半握，再单独弯食指；检查相邻手指、袖口有没有被一起拖动。',
-    build:async()=>{
-      const rest=[...digits].map(([name,b])=>({name,b,q:b.quaternion.clone()}));
-      return {duration,sample(t) {
-        const grip=pulse(t,.35,1.25,1.9,2.6), index=pulse(t,2.8,3.35,3.8,4.65);
-        for(const {name,b,q} of rest){
-          const segment=Number(name.at(-2));
-          const w=name.startsWith('Thumb')?.33:1;
-          const thumb=name.startsWith('Thumb');
-          const flex=(navy?(thumb?[.18,.34,.28]:[.38,.60,.46])[segment-1]:[.4,.68,.48][segment-1]*w)*grip;
-          b.quaternion.copy(q);
-          if(navy&&segment===1)b.rotateZ((towardCenter.get(name)??0)*(thumb?.27:.045)*grip);
-          b.rotateX(-flex-(name.startsWith('Index')?(navy?[.28,.58,.42][segment-1]:.64)*index:0));
-        }
-      },dispose(){for(const {b,q} of rest)b.quaternion.copy(q);}};
-    }}];
 }
 function upperBodyActions(root) {
   let head;
@@ -95,7 +82,7 @@ const assetUrl = (item,path) => './private-studio/'+item.key+'/'+path.split('/')
 async function loadPrivate(item) {
   const id=start('正在读取本机角色…');
   cast.value=item.key;
-  handViews.hidden=true;
+  handViews.hidden=true;selectedHand=null;showBack=false;updateHandButtons();
   $('private-hand-summary').textContent=item.handNote??'';
   try {
     const signal=abort.signal;
@@ -107,9 +94,9 @@ async function loadPrivate(item) {
       return file;
     }));
     if(id!==revision)return;
-    if(item.mmd)await openMmd(id,files[0],files,undefined,item.label);
+    if(item.mmd)await openMmd(id,files[0],files,undefined,item.label,item.handActions);
     else await openGLB(files[0],{...item,private:true},id);
-    if(id===revision && active?.name===item.label)handViews.hidden=!item.digits;
+    if(id===revision && active?.name===item.label)handViews.hidden=!item.handActions?.length;
   }catch(error){done(id,error.message,true);}
 }
 const localCastReady=fetch('./private-studio/catalog.json',{cache:'no-store'}).then(r=>{
@@ -117,7 +104,7 @@ const localCastReady=fetch('./private-studio/catalog.json',{cache:'no-store'}).t
   return r.json();
 }).then(items=>{
   privateItems=items;
-  cast.append(...items.map(item=>new Option(item.label+' · '+(item.digits?'全身 · 手指可试':item.level==='full'?'全身 · 仅腕掌':item.level==='mmd'?'MMD 原模':item.level==='voxel'?'体素原模':'上半身动作'),item.key)));
+  cast.append(...items.map(item=>new Option(item.label+' · '+(item.digits?(item.level==='upper'?'上半身 · 手指可试':'全身 · 手指可试'):item.level==='full'?'全身 · 仅腕掌':item.level==='mmd'?'MMD 原模':item.level==='voxel'?'体素原模':'上半身动作'),item.key)));
 }).catch(e=>status(e.message));
 cast.addEventListener('change',()=>{const item=privateItems?.find(x=>x.key===cast.value);if(item)loadPrivate(item);});
 voiceAudio.addEventListener('pause',neutralMouth);

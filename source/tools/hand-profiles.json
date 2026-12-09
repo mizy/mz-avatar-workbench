@@ -1,0 +1,77 @@
+{
+  "blue-poison": {
+    "sha256": "3f0d59b4d14c8a1008ca65ecbdf7a5243ab9f38a00d9a35a62ec6a7f04c11324",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "eyjafjalla-base-art-1m": {
+    "sha256": "00649052f8d4eba4dc3d2e838dacfa6bf64216a354771c6ad87458761ee6a400",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "eyjafjalla-early": {
+    "sha256": "98e3479e1bb89df02a6510a5a04079db1d053d036813632c2b325b91336d1bc6",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "q-charcoal-jacket": {
+    "sha256": "4fcc0d811f65d07799305d956ff2ebe51959f42f0045ccb7101215e13161ef10",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "studio-hunyuan": {
+    "sha256": "affeb934231a96ced98e0bb67408a0e582eae459f13f4217febbfdcf4ee22e34",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "studio-navy": {
+    "sha256": "a68157aa147b26f057e9e8e19fd77be6cb839ce159ac261c1b7e3bdbafe278aa",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "mmd-eyjafjalla-indigo": {
+    "sha256": "ba3d878d84f9dac42c7af75eb03613b12f2181f939d13807c35f2cad4f0d34f5",
+    "actions": [
+      "grip",
+      "point",
+      "isolate",
+      "roll"
+    ]
+  },
+  "voxel-blue-poison": {
+    "sha256": "aadc56658406e4a360fe929982655d210071d9f857da76b7f80cb1451be18644",
+    "actions": [
+      "roll"
+    ]
+  },
+  "voxel-eyjafjalla": {
+    "sha256": "32a83b39bfe7da025fb04c3ff0ed8e326c4b6ae71463e34623a523b2970a944a",
+    "actions": [
+      "roll"
+    ]
+  }
+}
