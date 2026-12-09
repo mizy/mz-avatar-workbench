@@ -20,12 +20,23 @@ function body(hip,spine,skull,side){
 }
 const robot=body('hips','spine','head',s=>['upperArm','lowerArm','hand','thigh','shin','foot'].map(k=>k+s));
 const mannequin=body('pelvis','spine_03','Head',s=>['upperarm','lowerarm','hand','thigh','calf','foot','ball'].map(k=>k+'_'+s.toLowerCase()));
-const uka=body('下半身','上半身2','頭',s=>['腕','ひじ','手首','足','ひざ','足首','つま先'].map(k=>(s==='L'?'左':'右')+k));
+const mmdStandard=body('下半身','上半身2','頭',s=>['腕','ひじ','手首','足','ひざ','足首','つま先'].map(k=>(s==='L'?'左':'右')+k));
+const uka=mmdStandard.map(row=>row.slice());
 for(const [l,s] of [['左','Left'],['右','Right']]){
   uka.push([l+'腕袖',s+'Arm',s+'ForeArm',l+'ひじ袖'],[l+'ひじ袖',s+'ForeArm',s+'Hand',l+'手首袖'],[l+'手首袖',s+'Hand']);
 }
 const guide=body(null,'Chest','Head',s=>['UpperArm'+s,'Forearm'+s,'Hand'+s]);
-const rigs={uka:{map:uka,pelvis:'下半身',motionRoot:'センター',feet:['左足首','右足首']},
+const avatar=body('Pelvis','Chest','Head',s=>['UpperArm','Forearm','Hand','Thigh','Shin','Foot'].map(k=>k+s));
+// The glTF loader strips periods from node names for animation binding.
+const voxel=body('hips','chest','head',s=>['upper_arm','forearm','hand','thigh','shin','foot'].map(k=>k+s));
+const rigs={'q-charcoal-jacket':{map:avatar,pelvis:'Pelvis',feet:['FootL','FootR']},
+  'studio-navy':{map:avatar,pelvis:'Pelvis',feet:['FootL','FootR']},
+  'blue-poison':{map:avatar,pelvis:'Pelvis',feet:['FootL','FootR']},
+  'eyjafjalla-base-art-1m':{map:avatar,pelvis:'Pelvis',feet:['FootL','FootR']},
+  'eyjafjalla-early':{map:avatar,pelvis:'Pelvis',feet:['FootL','FootR']},uka:{map:uka,pelvis:'下半身',motionRoot:'センター',feet:['左足首','右足首']},
+  'mmd-eyjafjalla-indigo':{map:mmdStandard,pelvis:'下半身',motionRoot:'センター',feet:['左足首','右足首']},
+  'voxel-blue-poison':{map:voxel,pelvis:'hips',feet:['footL','footR']},
+  'voxel-eyjafjalla':{map:voxel,pelvis:'hips',feet:['footL','footR']},
   guide:{map:guide},cc0:{map:mannequin,pelvis:'pelvis',feet:['foot_l','foot_r']},
   lagoon:{map:robot,pelvis:'hips',feet:['footL','footR']},
   ember:{map:robot,pelvis:'hips',feet:['footL','footR']},

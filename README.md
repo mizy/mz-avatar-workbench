@@ -47,3 +47,11 @@ python3 source/tools/serve-preview.py --site docs
 地址：`http://127.0.0.1:8772/`，只监听回环地址。与 GitHub Pages 没有不同的角色库。
 
 舞蹈镜像（固定提交）：[61_01 萨尔萨](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-060-075/61/Data/61_01.zip)、[93_08 查尔斯顿](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-086-094/93/Data/93_08.zip)、[85_11 街舞 Toprock](https://github.com/Shriinivas/cmubvh/blob/3bc9c75c481ac6e622f3c378369b293d8de9be45/Sequence-081-085/85/Data/85_11.zip)。供复建使用；工作台使用者无需下载文件。
+
+## 本机角色与配音
+
+公共 `docs/` 不含私人角色、语音文件或声纹。用 `source/tools/build-local-studio.py --avatar ~/projects/mz-avatar --voice <本机已合成示范 WAV> --out <mz-avatar/local/ 下尚不存在的目录>` 生成单独的本机版本。只复制项目自身制作的角色版本和匿名合成示范，不复制录音参考，也不把私有资源加入离线缓存清单。
+
+用 `source/tools/serve-preview.py --site <生成目录> --port 8772` 在回环地址打开。角色区不列机器人、乌卡或下载的参考角色。深蓝外套用 `--navy` 指向通过验证的私有 GLB。全身角色共用待机、点头、招手和三段真人动捕；胸像按实际模型使用头颈、上半身已有骨骼。角色附真实手部状态：有独立指骨可以运行「手指检查 · 张合与分指」，未分开的网格只允许腕掌动作。已撤下的早期深蓝模型只保留在本机资产库。可运行 `python3 source/tools/check-local-roster.py <生成目录>/private-studio` 检查有权重的实际骨骼。配音可在当前角色播放；没有口型形变时使用点头动作。此本机目录不要发布到 GitHub Pages。
+
+局部大幅握拳形变仍有待修；「手指检查」是复查入口，不是对每一帧穿模或握拳质量的担保。配音胸像保留原有口型。
