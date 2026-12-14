@@ -5,7 +5,8 @@ import {readBuiltIn} from './library.mjs';
 export const danceLibrary=[
   {asset:'cmu-salsa-61-01.bvh',label:'萨尔萨'},
   {asset:'cmu-charleston-93-08.bvh',label:'查尔斯顿'},
-  {asset:'cmu-breaking-85-11.bvh',label:'街舞 Toprock'}
+  {asset:'cmu-breaking-85-11.bvh',label:'街舞 Toprock'},
+  {asset:'cmu-indian-94-01.bvh',label:'印度舞'}
 ];
 const hips=['Hips','Spine1'], chest=['Spine1','Head'], head=['Head'];
 function body(hip,spine,skull,side){
@@ -26,6 +27,11 @@ for(const [l,s] of [['左','Left'],['右','Right']]){
 }
 const guide=body(null,'Chest','Head',s=>['UpperArm'+s,'Forearm'+s,'Hand'+s]);
 const rigs={uka:{map:uka,pelvis:'下半身',motionRoot:'センター',feet:['左足首','右足首']},
+  mint:{map:body('Pelvis','Chest','Head',s=>['UpperArm','Forearm','Hand','Thigh','Shin','Foot'].map(k=>k+s)),pelvis:'Pelvis',feet:['FootL','FootR']},
+  studioA:{map:body('hips','chest','head',s=>{
+    const side=s==='L'?'left':'right';
+    return ['UpperArm','LowerArm','Hand','UpperLeg','LowerLeg','Foot','Toes'].map(k=>side+k);
+  }),pelvis:'hips',feet:['leftFoot','rightFoot']},
   guide:{map:guide},cc0:{map:mannequin,pelvis:'pelvis',feet:['foot_l','foot_r']},
   lagoon:{map:robot,pelvis:'hips',feet:['footL','footR']},
   ember:{map:robot,pelvis:'hips',feet:['footL','footR']},

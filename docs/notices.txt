@@ -12,7 +12,12 @@ https://creativecommons.org/publicdomain/zero/1.0/
 https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0
 https://quaternius.com/packs/universalanimationlibrary.html
 
-Dance motion capture data obtained from CMU Graphics Lab Motion Capture Database (NSF Grant #0196217), trials 61_01, 93_08 and 85_11: https://mocap.cs.cmu.edu/faqs.php
+深蓝工作室 · 全身版：本项目原创建模、骨架与蒙皮。该资产可在工作台公开预览，不纳入第三方示例的 CC0 声明。无配音和外部下载依赖。舞蹈来源单独列出。
+
+Cartoon Character in T-Pose by Mint, CC0 1.0: https://mint.gg/free-3d-models/cartoon-character-in-t-pose
+Unchanged mesh and textures; full-body skeleton and skinning added for this workbench. Wrist motion only; original fingers are not independently modeled.
+
+Dance motion capture data obtained from CMU Graphics Lab Motion Capture Database (NSF Grant #0196217), trials 61_01, 93_08, 85_11 and 94_01: https://mocap.cs.cmu.edu/faqs.php
 BVH conversion by Bruce Hahne; pinned mirror: https://github.com/Shriinivas/cmubvh/tree/3bc9c75c481ac6e622f3c378369b293d8de9be45. Downsampled and retargeted for the workbench. No soundtrack.
 
 mz-3d-viewer：viewer/LICENSE-mz-3d-viewer.txt

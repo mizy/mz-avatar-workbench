@@ -1,4 +1,6 @@
 export const catalog = {
+  studioA: {label:'深蓝工作室 · 全身版', model:'studio-a-dance.glb'},
+  mint: {label:'卡通少年 · 全身骨骼', model:'mint-cartoon-rig.glb'},
   uka: {label:'乌卡 · Uka',model:'uka.zip',mmd:true,pack:true},
   guide: {label:'主页导览员',model:'home-guide.glb',studio:true},
   glb: {label:'潮汐机器人 · GLB', model:'lagoon.glb'},

@@ -4,7 +4,7 @@ const base=process.env.BASE||'http://127.0.0.1:8772/';
 (async()=>{
  const b=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu']});
  try{
-  for(const [mobile,rigs] of [[false,['guide','uka','ember','lagoon','cc0','glb']],[true,['uka','ember']]]){
+  for(const [mobile,rigs] of [[false,['guide','uka','ember','lagoon','cc0','glb','mint','studioA']],[true,['uka','ember','mint','studioA']]]){
    const ctx=await b.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:900},reducedMotion:'reduce'});
    if(mobile)await ctx.addInitScript(()=>Object.defineProperty(Navigator.prototype,'gpu',{get:()=>undefined}));
    const p=await ctx.newPage(),errs=[],external=[];p.on('pageerror',e=>errs.push(e.message));
@@ -13,7 +13,7 @@ const base=process.env.BASE||'http://127.0.0.1:8772/';
    for(const key of rigs){
     if(key!=='guide')await p.locator(`[data-demo="${key}"]`).click();
     await p.waitForFunction(()=>document.querySelector('#display').getAttribute('aria-busy')==='false');
-    for(const [title,min] of [['萨尔萨',18],['查尔斯顿',4.5],['街舞 Toprock',14.8]]){
+    for(const [title,min] of [['萨尔萨',18],['查尔斯顿',4.5],['街舞 Toprock',14.8],['印度舞',29.9]]){
      await p.getByRole('button',{name:title,exact:true}).click();
      const limit=()=>p.locator('#seek').getAttribute('max');
      try {await p.waitForFunction(n=>+document.querySelector('#seek').max>n,min,{timeout:15000});}
@@ -36,6 +36,12 @@ const base=process.env.BASE||'http://127.0.0.1:8772/';
    await ctx.setOffline(true);await p.reload();
    await p.getByRole('button',{name:'萨尔萨',exact:true}).click();
    await p.waitForFunction(()=>+document.querySelector('#seek').max>18);
+   for(const key of ['mint','studioA']){
+    await p.locator(`[data-demo="${key}"]`).click();
+    await p.waitForFunction(()=>document.querySelector('#display').getAttribute('aria-busy')==='false');
+    await p.getByRole('button',{name:'印度舞',exact:true}).click();
+    await p.waitForFunction(()=>+document.querySelector('#seek').max>=29.9);
+   }
    A.deepEqual(errs,[]);A.deepEqual(external,[]);await ctx.close();
   }
  }finally{await b.close();}
