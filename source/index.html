@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f4f3ed"><meta name="referrer" content="no-referrer">
-<meta name="description" content="浏览器里的 3D 角色动作工作台，内置 MMD 和 GLB 角色，支持原版 VMD 动作和离线试播。">
+<meta name="description" content="浏览器内导入并试镜 3D 角色，切换二次元渲染与独立 2D 动画舞台。">
 <meta name="workbench-release" content="__RELEASE__">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <title>数字人工作台</title><link rel="manifest" href="./manifest.webmanifest">
@@ -18,11 +18,18 @@
 </header>
 <main id="workbench">
   <details id="install-help" class="install-help" hidden><summary>安装到主屏幕</summary><p>Chrome / Edge：在浏览器菜单中选择「安装应用」。iPhone / iPad：在 Safari 中点「分享 → 添加到主屏幕」。也可以直接使用网页。</p></details>
-  <div class="workspace">
+  <div class="mode-bar" role="group" aria-label="舞台类型">
+    <button type="button" id="mode-3d" aria-pressed="true">3D 试镜</button>
+    <button type="button" id="mode-2d" aria-pressed="false">2D 舞台</button>
+  </div>
+  <div class="workspace" id="workspace-3d">
     <section class="stage-card" aria-labelledby="stage-title">
       <div id="display" class="stage">
         <canvas id="canvas" aria-label="可旋转的 3D 角色"></canvas>
         <div class="stage-caption"><span>当前角色</span><h2 id="stage-title">主页导览员</h2></div>
+        <div class="stage-style"><label class="sr-only" for="surface-style">渲染风格</label>
+          <select id="surface-style" disabled><option value="original">原材质</option><option value="toon">二次元色阶</option></select>
+        </div>
         <div class="overlay" id="loading"><span class="spinner" aria-hidden="true"></span><span>正在加载角色…</span></div>
         <div class="view-controls" role="group" aria-label="相机视角">
           <button type="button" data-view="0,0,1" aria-pressed="true">正面</button><button type="button" data-view="1,0,0" aria-pressed="false">侧面</button><button type="button" data-view="0,0,-1" aria-pressed="false">背面</button><button type="button" data-view="1,.35,1" aria-pressed="false">斜侧</button>
@@ -38,9 +45,28 @@
       </section>
       <div id="quick-actions" class="quick-actions" hidden></div>
       <p id="status" class="status" role="status">正在准备内置角色。</p>
+      <section class="audition-report" id="audition" hidden aria-labelledby="audition-title">
+        <div class="section-label"><h2 id="audition-title">试镜报告</h2><span id="test-caption">结构检查</span></div>
+        <p id="audition-facts" class="hint" role="status"></p>
+        <div id="probe-list" class="probe-list"></div>
+        <p class="hint" id="audition-note">可运行不等于动作验收通过。不能检查的项目不会标成已通过。</p>
+        <div id="test-review" class="test-review" hidden>
+          <label for="test-note">复验备注</label><input id="test-note" type="text" maxlength="120" placeholder="例如：右手食指反折">
+          <button type="button" id="test-ok">这段无明显异常</button><button type="button" id="test-bad">记录当前帧问题</button>
+        </div>
+        <div id="test-findings" class="test-findings"></div>
+        <p id="comparison" class="hint" role="status" hidden></p>
+      </section>
     </section>
     <aside class="studio-side" aria-label="角色与工具">
-      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">角色 · 动作 · 姿势</p><h1 id="page-title">角色试演台</h1><p>选角色，直接试播内置动作。</p></section>
+      <section class="intro" aria-labelledby="page-title"><p class="eyebrow">本地 · 可复验</p><h1 id="page-title">角色试演台</h1><p>先试镜自己的角色，再决定哪里要修。</p></section>
+      <section class="import-card" id="drop-model" aria-label="本地导入角色">
+        <label for="local-model" class="import-label">导入自己的角色</label>
+        <input id="local-model" type="file" class="sr-only" accept=".glb,.vrm">
+        <label class="file-trigger" for="local-model">选择 GLB / VRM</label>
+        <p class="hint">也可拖入舞台。只在本机读取，不上传。</p>
+        <button id="remember-report" type="button" class="text-button" disabled>设为复验基线</button><button id="compare-version" type="button" class="text-button" hidden>看基线原件</button>
+      </section>
       <section class="cast" aria-labelledby="asset-heading">
         <div class="section-label"><h2 id="asset-heading">内置角色</h2></div>
         <div class="demo-library">
@@ -66,9 +92,71 @@
       </section>
     </aside>
   </div>
+  <div class="workspace" id="workspace-2d" hidden>
+    <nav class="parts-picker" aria-label="2D 角色">
+      <button id="show-qingyuan" aria-controls="qingyuan-stage" aria-pressed="true" type="button">青鸢 · 原画变形</button>
+      <button id="show-northbound" aria-controls="northbound-stage" aria-pressed="false" type="button">北行 · 独立拼装</button>
+      <button id="show-aster" aria-controls="aster-stage" aria-pressed="false" type="button">星弥 · 虚拟偶像</button>
+    </nav>
+    <section class="stage-card" id="qingyuan-stage">
+      <div class="stage stage-2d">
+        <div class="stage-caption"><span>原创角色 · 01</span><h2>青鸢</h2></div>
+<figure id="puppet" aria-label="二次元角色青鸢">
+  <img id="puppet-still" src="./puppet-art/qingyuan/rest.webp" alt="青鸢原画：深蓝制服、翡翠色眼睛与燕子发饰">
+  <canvas id="puppet-render" width="1480" height="1400" aria-hidden="true"></canvas>
+  <svg id="p-skeleton" viewBox="-113 -73 1480 1400" aria-hidden="true" hidden fill="#203946" stroke="#a6f0ce" stroke-width="5" stroke-linecap="round"><path id="p-bone-lines" fill="none"/><g id="p-bone-points"></g></svg>
+</figure>
+      </div>
+      <section class="transport" aria-label="2D 动作播放"><div class="transport-row"><button id="play-2d" type="button" class="accent">播放</button>
+        <label class="sr-only" for="clip-2d">2D 动作</label><select id="clip-2d"><option value="wave">打招呼</option><option value="speak">表情与口型</option><option value="turn">转头和视线</option><option value="present">双手介绍</option></select><button id="puppet-bones" type="button" aria-pressed="false">显示骨骼</button>
+      </div><div class="timeline"><label class="sr-only" for="seek-2d">2D 播放进度</label><input id="seek-2d" type="range" min="0" max="3" step=".01" value="0"><output id="time-2d" for="seek-2d">0.0 秒</output></div></section>
+    </section>
+    <section class="stage-card" id="northbound-stage" hidden>
+      <div class="stage stage-2d stage-parts">
+        <div class="stage-caption"><span>原创角色 · 02</span><h2>北行</h2></div>
+        <canvas id="parts-canvas" width="560" height="840" role="img" aria-label="北行全身模型与独立零件"></canvas>
+      </div>
+      <section class="transport" aria-label="拼装角色动作">
+        <div class="transport-row">
+          <button id="parts-play" type="button" class="accent" disabled>播放</button>
+          <label class="sr-only" for="parts-clip">拼装动作</label><select id="parts-clip" disabled><option value="wave">挥手</option><option value="step">踏步</option><option value="check">关节试动</option></select>
+          <button id="parts-bones" type="button" aria-pressed="false" disabled>显示关节</button>
+          <button id="parts-sheet" type="button" aria-pressed="false" disabled>查看零件</button>
+          <button id="parts-reset" type="button" disabled>复位</button>
+        </div>
+        <div class="timeline"><label class="sr-only" for="parts-seek">拼装动作进度</label><input id="parts-seek" type="range" min="0" max="3.2" step=".01" value="0" disabled><output id="parts-time" for="parts-seek">0.0 秒</output></div>
+      </section>
+    </section>
+    <section class="stage-card" id="aster-stage" hidden>
+      <div class="stage stage-2d stage-idol">
+        <div class="stage-caption"><span>原创角色 · 03</span><h2>星弥</h2></div>
+        <canvas id="idol-canvas" width="300" height="360" role="img" aria-label="半身虚拟偶像星弥，可从正脸旋转到左右侧脸"></canvas>
+      </div>
+      <section class="transport" aria-label="星弥转头控制">
+        <div class="transport-row">
+          <button type="button" class="accent" id="idol-play" disabled>播放转头</button>
+          <button type="button" data-yaw="-90" disabled>左侧脸</button>
+          <button type="button" data-yaw="0" disabled>正脸</button>
+          <button type="button" data-yaw="90" disabled>右侧脸</button>
+        </div>
+        <div class="timeline"><label class="sr-only" for="idol-yaw">头部转角</label><input id="idol-yaw" type="range" min="-90" max="90" value="0" step="1" disabled><output id="idol-angle" for="idol-yaw">正脸</output></div>
+      </section>
+    </section>
+    <aside class="studio-side" id="qingyuan-info"><section class="intro"><p class="eyebrow">分层插画 · 关节驱动</p><h1>2D 试演台</h1><p>原创插画「青鸢」。播放挥手、说话或双手介绍，也可以打开骨骼，拖动时间轴查看肩、肘、手腕如何配合。</p></section>
+      <p class="hint">2D 动作在本机运行，不读取麦克风。暂不支持导入 Live2D Cubism 模型。</p>
+    </aside>
+    <aside class="studio-side" id="northbound-info" hidden>
+      <section class="intro"><p class="eyebrow">独立画件 · 全身拼装</p><h1>2D 拼装台</h1><p>「北行」从独立零件画起，再按接点装成全身。点「查看零件」可以看原件，点「显示关节」可以检查拼装后的转动位置。</p></section>
+      <p class="hint" id="parts-status" role="status">正在装配零件…</p><p class="hint">当前播放的是预设动作。重力、碰撞和布娃娃物理还未接入。</p>
+    </aside>
+    <aside class="studio-side" id="aster-info" hidden>
+      <section class="intro"><p class="eyebrow">半身偶像 · 多角度插画</p><h1>星弥</h1><p>从正脸转到纯侧脸，远侧眼自然离开轮廓，肩和衣领保持稳定。拖动角度条，可以停在任意一帧看脸部线条。</p></section>
+      <p class="hint">二维原画插值，不是可自由环视的 3D 模型。</p>
+    </aside>
+  </div>
 </main>
 <footer>
-  <span>全部角色与动作均已内置</span>
+  <span>内置示例无需下载 · 你的文件不上传</span>
   <details id="credits"><summary>素材署名</summary>
     <p>乌卡 · Uka：CG-CA Uka © 2023–2024 Nagoya Institute of Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society。CC BY 4.0；贴图为网页预览缩小，模型和动作未修改。</p>
     <p>深蓝工作室全身版为本项目原创建模、骨架与蒙皮，支持全身动作，无声纹或配音资产。</p>

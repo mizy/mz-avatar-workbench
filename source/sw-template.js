@@ -4,6 +4,14 @@ const RELEASE='__STAMP__';
 const CACHE=PREFIX+RELEASE;
 const PATHS=__ASSETS__;
 const KNOWN=new Set(PATHS.map(p=>new URL(p,ROOT).href));
+async function fetchShell(url){
+  // Brief local-server connection resets must not leave the entire offline
+  // shell uninstalled. Never retry missing files or accept a mismatched shell.
+  for(let i=0;;i++){
+    try{return await fetch(url,{cache:'reload'});}
+    catch(e){if(i>=2)throw e;await new Promise(resolve=>setTimeout(resolve,120*(i+1)));}
+  }
+}
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
   // Required shell and same-origin dependencies only; never user-selected blobs.
@@ -11,7 +19,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
     for(let i=0;i<PATHS.length;i+=8)await Promise.all(PATHS.slice(i,i+8).map(async path=>{
       const key=new URL(path,ROOT), source=new URL(key);
       source.searchParams.set('release',RELEASE);
-      const response=await fetch(source,{cache:'reload'});
+      const response=await fetchShell(source);
       if(!response.ok)throw Error('Unavailable app asset: '+path);
       if(path==='./index.html'&&!(await response.clone().text()).includes('name="workbench-release" content="'+RELEASE+'"')){
         throw Error('App shell does not match this release');

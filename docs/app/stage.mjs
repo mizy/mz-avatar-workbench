@@ -2,6 +2,37 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const backdrop = 0x172b38;
 
+// A stage-only material swap. The source texture, skin, UVs, transparency and
+// animation remain intact. Restore originals before either renderer disposes.
+export function createSurfaceStyle(root){
+  let original, replacements, ramp;
+  function restore(){
+    if(!original)return;
+    for(const [mesh,m] of original)mesh.material=m;
+    for(const m of replacements.values())m.dispose();
+    ramp.dispose();original=replacements=ramp=undefined;
+  }
+  return {restore,set(mode){
+    if(mode!=='toon'){restore();return;}
+    if(original)return;
+    original=new Map();replacements=new Map();
+    ramp=new THREE.DataTexture(new Uint8Array([44,115,205,255]),4,1,THREE.RedFormat);
+    ramp.minFilter=ramp.magFilter=THREE.NearestFilter;ramp.generateMipmaps=false;ramp.needsUpdate=true;
+    const make=m=>{
+      if(!m)return m;
+      if(replacements.has(m))return replacements.get(m);
+      const t=new THREE.MeshToonMaterial({color:m.color??0xffffff,gradientMap:ramp,
+        map:m.map??null,alphaMap:m.alphaMap??null,alphaTest:m.alphaTest??0,
+        transparent:!!m.transparent,opacity:m.opacity??1,side:m.side,depthWrite:m.depthWrite,
+        vertexColors:!!m.vertexColors,toneMapped:false,
+        emissive:m.emissive??0x000000,emissiveMap:m.emissiveMap??null,emissiveIntensity:m.emissiveIntensity??1});
+      t.name='Toon preview';replacements.set(m,t);return t;
+    };
+    root.traverse(o=>{if(!o.isMesh||!o.material)return;original.set(o,o.material);
+      o.material=Array.isArray(o.material)?o.material.map(make):make(o.material);});
+  }};
+}
+
 export async function openStage(canvas) {
   const sdk = await import('../viewer/index.js');
   if (navigator.gpu) {
@@ -20,9 +51,11 @@ export async function openStage(canvas) {
           lights.forEach((l,i)=>l.intensity=levels[i]*(model.format==='mmd'?.27:.65));
           const handle=stage.addModel(model,name);
           stage.setActiveMaterial('original');
+          handle.surfaceStyle=createSurfaceStyle(model.root);
           return handle;
         },
-        remove(handle){ stage.removeModel(handle.id); },
+        remove(handle){handle.surfaceStyle.restore(); stage.removeModel(handle.id); },
+        style(handle,key){handle.surfaceStyle.set(key);stage.requestRender();},
         view(direction){ stage.setViewDirection(direction,false); stage.requestRender(); },
         layer(obj){ stage.scene.add(obj); stage.requestRender(); },
         invalidate(){stage.requestRender();}
@@ -109,9 +142,10 @@ function openWebGL(canvas,{AnimatedDepthBounds,ViewDepthBounds}) {
       key.intensity=model.softLighting?1.28:model.format==='mmd'?.54:2.05;
       rim.intensity=model.softLighting?.34:model.format==='mmd'?.14:1.1;
       activeRoot=root;resize();view([0,0,1]);
-      return {root};
+      return {root,surfaceStyle:createSurfaceStyle(root)};
     },
-    remove(handle){pose.dispose();activeRoot=undefined;disposeRoot(handle.root);invalidate();},
+    remove(handle){handle.surfaceStyle.restore();pose.dispose();activeRoot=undefined;disposeRoot(handle.root);invalidate();},
+    style(handle,key){handle.surfaceStyle.set(key);invalidate();},
     view,
     layer(obj){scene.add(obj);invalidate();},
     invalidate

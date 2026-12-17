@@ -21,13 +21,21 @@ export async function parseGLB(file) {
     loader.setDRACOLoader(draco);
   }
   try {
-    const {scene,animations}=await loader.parseAsync(bytes,'');
+    const {scene,animations,parser}=await loader.parseAsync(bytes,'');
+    const humanBones={};
+    const canonical=spec.extensions?.VRMC_vrm?.humanoid?.humanBones??
+      Object.fromEntries((spec.extensions?.VRM?.humanoid?.humanBones??[]).map(b=>[b.bone,{node:b.node}]));
+    scene.traverse(o=>{
+      const node=parser.associations.get(o)?.nodes;
+      if(node===undefined)return;
+      for(const [name,d] of Object.entries(canonical))if(d.node===node)humanBones[name]=o;
+    });
     scene.scale.multiplyScalar(1000);
     scene.updateMatrixWorld(true);
     let found=false;
     scene.traverse(o=>{if(o.isMesh)found=true;if(o.isSkinnedMesh)o.frustumCulled=false;});
     if(!found)throw Error('这个 GLB 不包含可显示的网格。');
-    return {format:'gltf',root:scene,sourceUnit:{label:'m',mmPerUnit:1000},animations};
+    return {format:'gltf',root:scene,sourceUnit:{label:'m',mmPerUnit:1000},animations,humanBones};
   } finally{draco?.dispose();}
 }
 

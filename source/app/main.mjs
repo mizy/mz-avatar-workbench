@@ -4,11 +4,17 @@ import { parseGLB, prepareGltfMotion } from './glb.mjs';
 import {catalog,motions as demoMotions,dances,poses,ukaMotions,readBuiltIn} from './library.mjs';
 import {studioActions} from './studio-motions.mjs';
 import {dancesFor} from './dance-retarget.mjs';
+import {inspectAudition,createProbe} from './audition.mjs';
+import {openPuppet, CLIPS_2D} from './puppet.mjs';
+import {openPartsRig} from './parts-rig.mjs';
+import {openIdol} from './idol-turn.mjs';
 
 const $=id=>document.getElementById(id);
 let stage, stagePromise, active, ticker=0, revision=0, motionRevision=0, abort, helper;
 let clips=[], drivers, motion, seconds=0, previous=0, playing=false, scrubbing=false, resumeAfterScrub=false;
-let cancelArchive, installEvent;
+let cancelArchive, installEvent, trial, selectedProbe, baseline, currentModelFile, revisedFile, viewingBase=false, viewDirection='0,0,1';
+let findings=[], nextLocalFindings;
+const currentView=()=>document.querySelector('[data-view][aria-pressed="true"]')?.dataset.view??viewDirection;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const status=t=>{ $('status').textContent=t; };
 const note=t=>{ $('motion-note').textContent=t; };
@@ -40,7 +46,7 @@ function tick(now) {
   sample(target);ticker=requestAnimationFrame(tick);
 }
 function clearMotion() {
-  ++motionRevision;seconds=0;scrubbing=false;resumeAfterScrub=false;setPlaying(false);motion?.dispose();motion=undefined;
+  ++motionRevision;seconds=0;scrubbing=false;resumeAfterScrub=false;setPlaying(false);motion?.dispose();motion=undefined;selectedProbe=undefined;$('test-review').hidden=true;
   $('seek').max='1';$('seek').disabled=true;$('play').disabled=true;$('reset').disabled=true;motionTime();redraw();
 }
 function clearSkeleton() {
@@ -52,6 +58,11 @@ function mountModel(model,name) {
   if(active){stage.remove(active.handle);active=undefined;}
   const handle=stage.load(model,name);
   active={...model,handle,name};
+  $('surface-style').disabled=false;
+  stage.style(handle,$('surface-style').value);
+  trial=inspectAudition(model);
+  findings=nextLocalFindings??[];nextLocalFindings=undefined;
+  renderTrial();
   let count=0,meshCount=0,tri=0;
   const bones=new Set();
   model.root.traverse(o=>{
@@ -108,7 +119,8 @@ async function selectClip(index,{autoplay=false}={}) {
     if(!Number.isFinite(motion.duration)||motion.duration<=0)throw Error('动作没有有效的时间轴。');
     $('seek').max=String(motion.duration);$('seek').disabled=$('play').disabled=$('reset').disabled=false;
     if(c.capture)$('loop').checked=false;
-    sample(0);note(c.hint || '拖动进度条可逐帧检查。');
+    sample(0);selectedProbe=c.testId;$('test-review').hidden=!selectedProbe;
+    note(c.hint || '拖动进度条可逐帧检查。');
     for(const b of document.querySelectorAll('[data-pose]'))b.setAttribute('aria-pressed',String(c.pose===b.dataset.pose));
     for(const b of document.querySelectorAll('[data-quick]'))b.setAttribute('aria-pressed',String(Number(b.dataset.quick)===index));
     if(c.pose){$('play').disabled=true;$('seek').disabled=true;}
@@ -124,31 +136,42 @@ function showBuiltIn(key){
 function start(text){
   const id=++revision;
   ++motionRevision;
-  $('status').dataset.error='false';
+  $('status').dataset.error='false';$('surface-style').disabled=true;
   abort?.abort();abort=new AbortController();
   cancelArchive?.();
   setPlaying(false);setLoading(true,text);status(text);
-  document.querySelector('.transport').inert=true;$('quick-actions').inert=true;
+  document.querySelector('.transport').inert=true;$('quick-actions').inert=true;$('audition').inert=true;
   return id;
 }
 function done(id,msg,failed=false){
   if(id!==revision)return;
   setLoading(false);status(msg);$('status').dataset.error=String(failed);
-  document.querySelector('.transport').inert=false;$('quick-actions').inert=false;
+  document.querySelector('.transport').inert=false;$('quick-actions').inert=false;$('audition').inert=false;$('surface-style').disabled=!active;
 
 }
 const mmdLib=()=>import('./mmd.mjs');
-async function openGLB(file,demo,request){
+async function openGLB(file,demo,request,restore){
   const id=request??start('正在加载角色…');
   try{
     const [m]=await Promise.all([parseGLB(file),getStage()]);
     if(id!==revision){disposeRoot(m.root);return;}
+    currentModelFile=demo?undefined:file;
+    if(!demo){
+      findings=[];
+      nextLocalFindings=restore?.findings;
+      viewingBase=!!restore?.base;
+      if(!viewingBase)revisedFile=file;
+    }
     mountModel(m,demo?.label??file.name);
     if(demo?.studio)setClipOptions(studioActions(m.root));
     setClipOptions([...clips,...dancesFor(demo?.key,m,abort.signal)]);
+    refreshProbeButtons();
     showBuiltIn(demo?.key);
-    if(clips.length)await selectClip(0,{autoplay:Boolean(demo&&!reduced.matches)});
-    done(id,'内置示例，支持动作试播。');
+    if(restore?.view)setView(restore.view);
+    const target=restore?.probe?installProbe(restore.probe):-1;
+    if(target>=0){await selectClip(target);if(id===revision)sample(restore.seconds);}
+    else if(demo&&clips.length)await selectClip(0,{autoplay:!reduced.matches});
+    done(id,demo?'内置示例，支持动作试播。':trial.skinned?'已在本地打开。请从试镜报告选择可用测试。':'已在本地打开。这个文件没有可用蒙皮，不能进行骨骼试镜。');
   }catch(e){done(id,e?.message??'无法打开 GLB。',true);}
 }
 async function loadDemo(key='glb'){
@@ -200,6 +223,7 @@ async function openMmd(id,file,files,builtin){
     const m=await lib.parseMMD(file,files);
     if(id!==revision){disposeRoot(m.root);return;}
     if(builtin==='uka')m.softLighting=true;
+    currentModelFile=undefined;
     mountModel(m,catalog[builtin].label);
     showBuiltIn(builtin);
     drivers=builtin==='uka'?ukaMotions.flatMap(([key,label])=>{
@@ -208,7 +232,7 @@ async function openMmd(id,file,files,builtin){
     }):[...demoMotions.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置 VMD · CC0'})),
       ...dances.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'原创 VMD 舞蹈 · CC0',dance:true})),
       ...poses.map(([key,label])=>mmdDriver(key,m.mesh,{label,hint:'内置定格姿势 · CC0',pose:key}))];
-    setClipOptions([...drivers,...dancesFor(builtin,m,abort.signal)]);
+    setClipOptions([...drivers,...dancesFor(builtin,m,abort.signal)]);refreshProbeButtons();
     if(clips.length)await selectClip(0,{autoplay:Boolean(builtin&&!reduced.matches)});
     else note('这份内置角色没有可播放动作。');
     done(id,m.warnings.length?`模型已打开；部分贴图缺失：${m.warnings.slice(0,3).join('、')}`:
@@ -234,7 +258,7 @@ function extract(file,id) {
 }
 function setView(value){
   if(!stage)return;
-  stage.view(value.split(',').map(Number));
+  viewDirection=value;stage.view(value.split(',').map(Number));
   for(const b of document.querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===value));
 }
 for(const b of document.querySelectorAll('[data-view]'))b.addEventListener('click',()=>setView(b.dataset.view));
@@ -257,7 +281,7 @@ $('seek').addEventListener('input',()=>{if(!scrubbing)setPlaying(false);sample(N
 window.addEventListener('pointerup',()=>{if(!scrubbing)return;scrubbing=false;if(resumeAfterScrub)setPlaying(true);});
 window.addEventListener('pointercancel',()=>{scrubbing=false;resumeAfterScrub=false;});
 document.addEventListener('keydown',e=>{
-  if(e.code!=='Space'||e.repeat||e.altKey||e.metaKey||e.ctrlKey||$('play').disabled)return;
+  if(mode2||e.code!=='Space'||e.repeat||e.altKey||e.metaKey||e.ctrlKey||$('play').disabled)return;
   if(e.target.closest('button,input,select,textarea,a,summary,[contenteditable]')||document.querySelector('.transport').inert)return;
   e.preventDefault();$('play').click();
 });
@@ -267,6 +291,128 @@ $('install').addEventListener('click',async()=>{
   if(installEvent){const e=installEvent;installEvent=undefined;await e.prompt();}
   else{const help=$('install-help');help.hidden=!help.hidden;$('install').setAttribute('aria-expanded',String(!help.hidden));if(!help.hidden)help.open=true;}
 });
+function installProbe(id){
+  const prior=clips.findIndex(x=>x.testId===id);if(prior>=0)return prior;
+  const p=trial.probes.find(x=>x.id===id&&x.ready);if(!p)return -1;
+  const a=trial, root=active.root;
+  setClipOptions([...clips,{label:'试镜 · '+p.label,hint:p.hint,testId:p.id,build:async()=>createProbe(a,p.id,root)}]);
+  return clips.length-1;
+}
+function refreshProbeButtons(){
+  const box=$('probe-list');box.replaceChildren();
+  for(const p of trial.probes){
+    const b=document.createElement('button');b.type='button';b.disabled=!p.ready;
+    b.textContent=p.label+(p.ready?'':' · 不可运行');
+    b.title=p.ready?p.hint:'未找到完整且可确认的蒙皮关节。';
+    b.addEventListener('click',()=>{const i=installProbe(p.id);if(i>=0)selectItem(i,!reduced.matches);});
+    box.append(b);
+  }
+}
+function showFindings(){
+  const n=$('test-findings');n.replaceChildren();
+  for(const f of findings){
+    const b=document.createElement('button');
+    b.type='button';b.textContent=`${f.ok?'人工通过':'待复验'} · ${f.label} · ${f.seconds.toFixed(2)} 秒（${f.frame} 帧）${f.note?' · '+f.note:''}`;
+    b.addEventListener('click',async()=>{
+      const token=revision,i=installProbe(f.probe);
+      if(i<0)return;
+      $('clip').value=String(i);await selectClip(i);
+      if(token===revision){setView(f.view);sample(f.seconds);}
+    });n.append(b);
+  }
+}
+function renderTrial(){
+  const a=trial;
+  $('audition').hidden=false;
+  $('test-caption').textContent=a.skinned?'结构检查 · 不代替目检':'静态网格';
+  const counts=a.skinned?(`蒙皮网格 ${a.skinned} · 有权重骨骼 ${a.weightedBones}/${a.boneCount} · 可识别手指 ${a.fingers}/10`):'没有可用蒙皮骨架。只能预览；到绑骨软件处理后再回来复验。';
+  const health=a.invalid||a.unweighted?` · 异常权重/索引 ${a.invalid}，无权重顶点 ${a.unweighted}`:'';
+  $('audition-facts').textContent=counts+health+(a.expressions?` · 有 ${a.expressions} 个形变通道（不代表支持口型）`:' · 未检出形变口型');
+  $('remember-report').disabled=!currentModelFile||viewingBase;
+  $('compare-version').hidden=!baseline||!revisedFile||baseline.file===revisedFile||!currentModelFile;
+  $('compare-version').textContent=viewingBase?'看复验版本':'看基线原件';
+  $('comparison').hidden=!baseline||!currentModelFile;
+  $('comparison').textContent=baseline&&currentModelFile?`基线：${baseline.file.name} · 当前：${currentModelFile.name}；可切换并沿用同一试镜动作、时刻与固定视向。手动旋转的角度不保留。`:'';
+  refreshProbeButtons();showFindings();
+}
+async function importLocal(file){
+  if(!file)return;
+  if(!/\.(glb|vrm)$/i.test(file.name)){status('请拖入自包含的 .glb 或 .vrm 文件。');$('status').dataset.error='true';return;}
+  await openGLB(file);
+}
+$('local-model').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';importLocal(f);});
+for(const el of [$('drop-model'),$('display')]){
+  el.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();$('drop-model').dataset.over='true';}});
+  el.addEventListener('dragleave',e=>{if(!el.contains(e.relatedTarget))delete $('drop-model').dataset.over;});
+  el.addEventListener('drop',e=>{e.preventDefault();delete $('drop-model').dataset.over;importLocal(e.dataTransfer.files[0]);});
+}
+$('surface-style').addEventListener('change',()=>{if(active)stage.style(active.handle,$('surface-style').value);});
+for(const [button,ok] of [['test-ok',true],['test-bad',false]])$(button).addEventListener('click',()=>{
+  if(!selectedProbe)return;
+  setPlaying(false);
+  const p=trial.probes.find(p=>p.id===selectedProbe);
+  findings.push({probe:p.id,label:p.label,seconds,frame:Math.round(seconds*30),view:currentView(),note:$('test-note').value.trim(),ok});
+  $('test-note').value='';showFindings();
+});
+$('remember-report').addEventListener('click',()=>{
+  if(!currentModelFile)return;
+  baseline={file:currentModelFile,findings:findings.slice()}; revisedFile=currentModelFile;
+  renderTrial();status('已保留当前版本作为基线。导入修改后的文件即可复验。');
+});
+$('compare-version').addEventListener('click',async()=>{
+  if(!baseline||!revisedFile)return;
+  let next;
+  if(viewingBase){baseline.findings=findings.slice();next={file:revisedFile,findings:baseline.edited??[],base:false};}
+  else{baseline.edited=findings.slice();next={...baseline,base:true};}
+  const current={view:currentView(),probe:selectedProbe,seconds};
+  if(current.probe)baseline.playback=current;
+  await openGLB(next.file,undefined,undefined,{...next,...(current.probe?current:baseline.playback??current)});
+});
+
+const puppet=openPuppet($('puppet'));
+$('puppet-bones').addEventListener('click',e=>{
+  const b=e.currentTarget, next=b.getAttribute('aria-pressed')!=='true';
+  b.setAttribute('aria-pressed',String(next));
+  b.textContent=next?'隐藏骨骼':'显示骨骼';
+  puppet.showBones(next);
+});
+let mode2=false,p2=0,t2=0,start2=0;
+const slider2=$('seek-2d'),clip2=$('clip-2d'),play2=$('play-2d');
+const duration2=()=>CLIPS_2D.find(c=>c[0]===clip2.value)[2];
+const draw2=()=>{slider2.value=String(t2);$('time-2d').value=t2.toFixed(2)+' 秒';puppet.sample(clip2.value,t2);};
+function pause2(){cancelAnimationFrame(p2);p2=0;play2.textContent='播放';}
+function tick2(n){
+  if(!start2)start2=n-t2*1000;
+  t2=Math.min(duration2(),(n-start2)/1000);draw2();
+  if(t2>=duration2())pause2();else p2=requestAnimationFrame(tick2);
+}
+play2.addEventListener('click',()=>{
+  if(p2){pause2();return;}if(t2>=duration2())t2=0;
+  start2=0;play2.textContent='暂停';p2=requestAnimationFrame(tick2);
+});
+clip2.addEventListener('change',()=>{pause2();t2=0;slider2.max=String(duration2());draw2();});
+slider2.addEventListener('input',()=>{pause2();t2=Number(slider2.value);draw2();});
+let partsRig,idol;
+function switchActor(actor){
+  pause2();partsRig?.stop();idol?.stop();
+  for(const role of ['qingyuan','northbound','aster']){
+    const active=role===actor;
+    $(role+'-stage').hidden=!active;$(role+'-info').hidden=!active;
+    $('show-'+role).setAttribute('aria-pressed',String(active));
+  }
+  if(actor==='northbound'&&!partsRig)partsRig=openPartsRig($('northbound-stage'),$('parts-status'));
+  if(actor==='aster'&&!idol)idol=openIdol($('aster-stage'));
+}
+for(const role of ['qingyuan','northbound','aster'])$('show-'+role).addEventListener('click',()=>switchActor(role));
+function switchMode(next){
+  mode2=next;setPlaying(false);pause2();partsRig?.stop();idol?.stop();
+  $('workspace-2d').hidden=!next;$('workspace-3d').hidden=next;
+  $('mode-2d').setAttribute('aria-pressed',String(next));$('mode-3d').setAttribute('aria-pressed',String(!next));
+  if(next)draw2();else requestAnimationFrame(()=>stage?.invalidate());
+}
+$('mode-2d').addEventListener('click',()=>switchMode(true));$('mode-3d').addEventListener('click',()=>switchMode(false));
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pause2();partsRig?.stop();idol?.stop();}});
+
 const signal=()=>{const online=navigator.onLine;$('network').textContent=online?'在线':'离线可用';$('network').dataset.offline=String(!online);};
 window.addEventListener('online',signal);window.addEventListener('offline',signal);signal();
 if('serviceWorker' in navigator){
